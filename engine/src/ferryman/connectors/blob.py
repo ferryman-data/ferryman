@@ -28,6 +28,7 @@ _API_VERSION = "2023-11-03"
 _RENEW_BEFORE = timedelta(minutes=5)
 _RENEW_UNREADABLE_AFTER = timedelta(minutes=45)
 _RANGES_EACH = 8
+_APPEND_BLOB = "AppendBlob"
 _EMPTY_EACH = 32
 
 
@@ -285,6 +286,7 @@ class _BlobService:
             modified=parsedate_to_datetime(headers["Last-Modified"]),
             size=int(headers.get("Content-Length") or 0),
             etag=headers.get("ETag") or "",
+            appends=headers.get("x-ms-blob-type") == _APPEND_BLOB,
         )
 
     def get_range(self, container: str, blob: StoredFile, start: int, end: int) -> bytes:
@@ -336,6 +338,7 @@ def _blob_of(element: ET.Element) -> StoredFile:
         modified=parsedate_to_datetime(cast(str, props.findtext("Last-Modified"))),
         size=int(props.findtext("Content-Length") or 0),
         etag=props.findtext("Etag") or "",
+        appends=props.findtext("BlobType") == _APPEND_BLOB,
     )
 
 

@@ -118,6 +118,8 @@ class FakeStorage:
         self.expired: set[str] = set()
         # Names that are directories of a hierarchical namespace: listed as blobs with no length.
         self.directories: set[str] = set()
+        # Names of append blobs; every other is a block blob.
+        self.appended: set[str] = set()
 
     def put(self, name: str, body: bytes, modified: datetime, container: str = "data") -> None:
         self.containers.setdefault(container, {})[name] = (body, modified, f"0x{uuid.uuid4().hex[:12].upper()}")
@@ -172,6 +174,7 @@ class FakeStorage:
                 f"<Blob><Name>{n}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
                 f"</Last-Modified><Etag>{blobs[n][2]}</Etag><Content-Length>{len(blobs[n][0])}</Content-Length>"
                 f"{'<ResourceType>directory</ResourceType>' if n in self.directories else ''}"
+                f"<BlobType>{'AppendBlob' if n in self.appended else 'BlockBlob'}</BlobType>"
                 f"</Properties></Blob>"
                 if n in blobs
                 else f"<BlobPrefix><Name>{n}</Name></BlobPrefix>"
@@ -196,6 +199,7 @@ class FakeStorage:
                     "Last-Modified": format_datetime(modified, usegmt=True),
                     "Content-Length": str(len(body)),
                     "ETag": f'"{etag}"',
+                    "x-ms-blob-type": "AppendBlob" if blob in self.appended else "BlockBlob",
                 },
             )
         if self.on_get:
@@ -2117,6 +2121,51 @@ def test_a_candidate_is_taken_as_it_is_now(storage):
     storage.feed([(t, "BlobCreated", "sales/gone.csv"), (t, "BlobCreated", "sales/rewritten.csv")], CONSUMABLE)
     rows = _rows(_by_feed(PLACE), state=_incremental())
     assert [(r["id"], r["_file_modified_at"]) for r in rows] == [("2", t + timedelta(minutes=5))]
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["found-by-listing", "found-by-feed"])
+def test_an_append_blob_is_read_again_as_it_grows(storage, listed):
+    # The feed has one record of it, its creation; its appends have none.
+    storage.appended.add("sales/log.csv")
+    t = NOW - timedelta(hours=1)
+    storage.put("sales/log.csv", b"id\n1\n", t)
+    storage.put("sales/plain.csv", b"id\n9\n", t)
+    created = [(t, "BlobCreated", "sales/log.csv"), (t, "BlobCreated", "sales/plain.csv")]
+    storage.feed(created, CONSUMABLE)
+    source = _by_feed(None if listed else PLACE)
+    assert [r["id"] for r in _rows(source, state=_incremental())] == ["1", "9"]
+    place = source.discovery_checkpoint()
+    assert place["appending"] == ["sales/log.csv"]
+    assert "appending" not in source.discovery_summary(place)
+    for hours in (4, 20):
+        # Appended to past the feed's cut-off, then taken once the cut-off passes it.
+        storage.now = NOW + timedelta(hours=hours)
+        storage.put("sales/log.csv", b"id\n1\n2\n", storage.now)
+        storage.feed(created, storage.now - timedelta(minutes=10))
+        source = _by_feed(place)
+        assert _rows(source, state=_incremental(t.isoformat())) == []
+        storage.now += timedelta(hours=1)
+        storage.feed(created, storage.now - timedelta(minutes=10))
+        source = _by_feed(source.discovery_checkpoint())
+        assert [r["id"] for r in _rows(source, state=_incremental(t.isoformat()))] == ["1", "2"]
+        place = source.discovery_checkpoint()
+    # Quiet for a day, it is no longer asked after.
+    storage.now += timedelta(days=2)
+    storage.feed([(storage.now, "BlobCreated", "other")], storage.now)
+    source = _by_feed({**place, "from": (storage.now - timedelta(hours=1)).isoformat()})
+    assert _rows(source, state=_incremental(t.isoformat())) == []
+    assert "appending" not in source.discovery_checkpoint()
+
+
+def test_an_append_blob_a_capped_run_left_is_not_lost(storage):
+    storage.appended.add("sales/log.csv")
+    storage.put("sales/a.csv", b"id\n1\n", NOW - timedelta(days=9))
+    storage.put("sales/log.csv", b"id\n2\n", NOW - timedelta(days=8))
+    storage.feed([], CONSUMABLE)
+    source = _by_feed()
+    state = {**_incremental(), "row_limit": 1, "key_columns": ["_file"]}
+    assert [r["id"] for r in _rows(source, state=state)] == ["1"]
+    assert source.discovery_checkpoint()["appending"] == ["sales/log.csv"]
 
 
 def test_the_feed_s_files_are_filtered_as_a_listing_s_are(storage):

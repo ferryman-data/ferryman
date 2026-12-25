@@ -110,6 +110,7 @@ The change feed has these requirements and limits:
 - If the feed's newest segment is more than three hours old, the run lists the folder. Azure writes no segment while no blob in the account changes, and none once the feed is turned off, so the feed alone can't say whether files are missing from it.
 - If the feed was turned off and on again while the pipeline was paused, the files created in between aren't in it. Restart the pipeline to read them.
 - A file is found an hour or two after it lands, once the feed's published segments are 30 minutes past it.
+- The feed doesn't record appends. A run asks for each append blob by name while it is still being written to, and reads it again whole when it has grown. An append blob that has been quiet for more than a day is no longer checked, so choose **Listing the folder** if files are appended to later than that.
 - The feed finds only created and rewritten files. If only a file's metadata or properties changed, the file isn't read again, although a listing would read it.
 - Some runs list the folder once instead of reading the feed. These are the first run, a run after a Restart, a refill, and a run whose saved position the feed no longer covers. The feed stops covering a position because of its retention, or because the feed was turned on less than about two hours before.
 - A `FULL_LOAD` always lists.

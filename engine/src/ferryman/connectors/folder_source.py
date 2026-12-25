@@ -96,6 +96,8 @@ _JSON_FILE_BYTES = 64 << 20
 # only past the newest time seen would skip it for good. A file rewritten under its name has a new
 # ETag, and is read again.
 _LOOKBACK = timedelta(minutes=10)
+# How long an append blob is asked after by name, where a change feed finds the files (_place).
+_APPENDING_FOR = timedelta(days=1)
 # Setting a pipeline up samples the first page of a folder's names (by name, not the newest):
 # listing a folder of 465,000 files took 4.5 minutes, and the wizard asked for it on every change.
 _SETUP_NAMES = 5000
@@ -993,6 +995,16 @@ class FolderSource(BaseSource):
         }
         if self.read_options.get("file_discovery") != "change_feed":
             return place
+        # The feed records an append blob's creation and none of its appends: one not yet read, or
+        # still being written to, is asked after by its name each run.
+        now = found.cutoff or found.listed_at
+        appending = [
+            f.name
+            for f in found.files
+            if f.appends and (newest is None or f.modified > newest or now is None or f.modified > now - _APPENDING_FOR)
+        ]
+        if appending:
+            place["appending"] = appending
         # Before the feed place, every file was read or was at or below the watermark. After a
         # capped run's last file, since its pass carries on there; else after this run's cut-off
         # (a listing's start), never before the last run's place.
@@ -1129,7 +1141,7 @@ class FolderSource(BaseSource):
         seen = discovery.get("seen")
         if not isinstance(seen, list):
             return discovery
-        return {**{k: v for k, v in discovery.items() if k != "seen"}, "seen_files": len(seen)}
+        return {**{k: v for k, v in discovery.items() if k not in ("seen", "appending")}, "seen_files": len(seen)}
 
     @classmethod
     def stream_place(cls, stream: str) -> str:

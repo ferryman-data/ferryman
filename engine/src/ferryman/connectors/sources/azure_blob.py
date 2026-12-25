@@ -144,11 +144,10 @@ class AzureBlobSource(FolderSource):
             return None
         prefix, _ = self._folder(container, stream)
         contains = self.read_options.get("file_name_contains") or None
+        created = changefeed.created(cast(_BlobService, self._service), container, prefix, since, state.last_consumable)
         names = [
             name
-            for name in changefeed.created(
-                cast(_BlobService, self._service), container, prefix, since, state.last_consumable
-            )
+            for name in dict.fromkeys([*created, *position.get("appending", [])])
             if _format_of(name) == chosen
             and not _hidden(name[len(prefix) :])
             and (not contains or contains in posixpath.basename(name))
