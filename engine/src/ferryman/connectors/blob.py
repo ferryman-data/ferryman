@@ -570,6 +570,19 @@ def parse_sas(config: dict) -> str | None:
     return sas
 
 
+def delta_uri(container: str, folder: str) -> str:
+    # The table's place as delta-rs takes it: a URL, so the folder's name is percent-encoded, or a #
+    # or ? in it ends the path and another folder's table is opened. A name that is itself
+    # percent-encoded (a%20b) can't be said: delta-rs decodes it once more, to another name
+    # (measured on deltalake 1.6.6).
+    if urllib.parse.unquote(folder) != folder:
+        raise PipelineConfigError(
+            f"{folder} can't be read as a Delta table: the Delta reader takes the % code in its name for "
+            f"the character it stands for, which is another folder. Rename the folder"
+        )
+    return f"az://{container}/{urllib.parse.quote(folder, safe='/')}"
+
+
 def delta_options(account: str, sas: str | None, token: str | None, what: str = "Delta reader") -> dict:
     # How delta-rs, which makes its own connections, signs in. The endpoint and use_emulator are
     # set so environment variables can't send it elsewhere. Without a credential it is

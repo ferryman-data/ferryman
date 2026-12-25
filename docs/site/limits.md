@@ -59,6 +59,7 @@ This page lists what Ferryman doesn't do, and where it behaves in a way you migh
 
 - A run lists the whole folder once, however few of its files are new. A folder of hundreds of thousands of files spends minutes on that listing. The run lists several parts of the folder at once. This helps most when names are spread out (dated folders, random ids) and least when all names share a long start.
 - **Find new files by: The account's change feed** avoids the listing, at a cost. A file is found an hour or two after it lands, and a run reads the records of every container's changes in the account for its window. If a pipeline's feed can't reach the pipeline's last place, the pipeline lists the folder again.
+- A Delta table whose folder has a percent code in its name, such as `a%20b`, can't be read. Ferryman refuses the pipeline with a message that says so. A folder of files with such a name is read like any other.
 - A cloud credential's token is renewed during the read of a folder, but not during the read of a Delta table. A Delta read that lasts longer than the token's life (about an hour) fails and is retried.
 
 ### Amazon S3

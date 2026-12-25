@@ -6,7 +6,15 @@ from typing import cast
 from ferryman import cloud
 from ferryman.config import Settings
 from ferryman.connectors import changefeed
-from ferryman.connectors.blob import _BlobService, _Refused, connection_schema, delta_options, parse_account, parse_sas
+from ferryman.connectors.blob import (
+    _BlobService,
+    _Refused,
+    connection_schema,
+    delta_options,
+    delta_uri,
+    parse_account,
+    parse_sas,
+)
 from ferryman.connectors.endpoints import check_endpoint
 from ferryman.connectors.folder_source import (
     _FORMAT_ORDER,
@@ -122,7 +130,7 @@ class AzureBlobSource(FolderSource):
 
     def _delta_location(self, container: str, folder: str) -> tuple[str, dict]:
         # The table's URI and how delta-rs signs in.
-        return f"az://{container}/{folder}", delta_options(cast(str, self._account), self._sas, self.cloud_token)
+        return delta_uri(container, folder), delta_options(cast(str, self._account), self._sas, self.cloud_token)
 
     def _from_feed(self, container: str, stream: str) -> _Found | None:
         # The files the change feed says changed since the last run's place in it, with their

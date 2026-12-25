@@ -171,7 +171,7 @@ class FakeStorage:
             size = min(self.page_size, int(query.get("maxresults", 5000)))
             page = names[start : start + size]
             items = "".join(
-                f"<Blob><Name>{n}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
+                f"<Blob><Name>{xml_escape(n)}</Name><Properties><Last-Modified>{format_datetime(blobs[n][1], usegmt=True)}"
                 f"</Last-Modified><Etag>{blobs[n][2]}</Etag><Content-Length>{len(blobs[n][0])}</Content-Length>"
                 f"{'<ResourceType>directory</ResourceType>' if n in self.directories else ''}"
                 f"<BlobType>{'AppendBlob' if n in self.appended else 'BlockBlob'}</BlobType>"
@@ -2903,8 +2903,8 @@ def emulator(storage, azurite, mocker):
 
     def emulated(self, folder_container, folder):
         found, options = location(self, folder_container, folder)
-        assert (found, options["sas_token"]) == (f"az://data/{folder}", sas)
-        return f"az://{container}/{folder}", {**options, **on_storage}
+        assert found.startswith("az://data/") and options["sas_token"] == sas
+        return found.replace("az://data/", f"az://{container}/", 1), {**options, **on_storage}
 
     mocker.patch.object(AzureBlobSource, "_delta_location", emulated)
     return SimpleNamespace(
@@ -2912,6 +2912,25 @@ def emulator(storage, azurite, mocker):
         uri=lambda folder: f"az://{container}/{folder}",
         writing={**on_storage, "account_key": key},
     )
+
+
+def test_a_delta_folders_odd_name_opens_that_folder(storage, emulator):
+    # Sent as it is, "orders#old" ends at the # and the table in "orders" is read in its place.
+    names = ["orders", "orders#old", "orders?old", "ord ers", "100%", "é+a&b=c"]
+    for n, folder in enumerate(names):
+        uri = emulator.uri(urllib.parse.quote(folder))
+        write_deltalake(uri, pa.table({"id": [n]}), storage_options=emulator.writing)
+        storage.put(f"{folder}/_delta_log/00000000000000000000.json", b"{}", NOW)
+    source = _source({"account": "acct", "container": "data", "sas_token": emulator.sas})
+    assert {folder: [r["id"] for r in _rows(source, folder)] for folder in names} == {
+        folder: [n] for n, folder in enumerate(names)
+    }
+
+
+def test_a_delta_folder_named_with_a_percent_code_is_refused(storage):
+    storage.put("ord%20ers/_delta_log/00000000000000000000.json", b"{}", NOW)
+    with pytest.raises(PipelineConfigError, match="ord%20ers can't be read as a Delta table.*Rename the folder"):
+        _source().discover("ord%20ers")
 
 
 def test_a_delta_table_on_storage_lands_in_postgres_and_the_next_run_reads_from_its_watermark(
