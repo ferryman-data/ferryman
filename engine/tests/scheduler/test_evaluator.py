@@ -368,3 +368,24 @@ def test_a_step_of_a_job_since_deleted_is_not_carried_on():
         RunStatus.SUCCEEDED, completed_at=_FIRST, checkpoint_data={"resume": {"cursor": 1}}, job_deleted=True
     )
     assert upcoming_run(_pipeline(ScheduleType.MANUAL), capped) is None
+
+
+def test_a_retry_canceled_while_it_waited_skips_no_set_time():
+    # Its slot, hours ahead, was taken for one that ran: every set time before it was skipped.
+    failed_at = datetime(2026, 1, 5, 2, 5, tzinfo=timezone.utc)
+    canceled = dict(attempt=5, queued_at=failed_at, scheduled_for=failed_at + timedelta(hours=16))
+    timed = _timed({"times": ["02:00", "06:00", "10:00"], "time_zone": "UTC"})
+    at_seven = _run(RunStatus.CANCELED, completed_at=datetime(2026, 1, 5, 7, tzinfo=timezone.utc), **canceled)
+    ran = _run(RunStatus.SUCCEEDED, completed_at=failed_at + timedelta(hours=17), **canceled)
+
+    assert upcoming_run(timed, at_seven).at == datetime(2026, 1, 5, 10, tzinfo=timezone.utc)
+    assert upcoming_run(timed, ran).at == datetime(2026, 1, 6, 2, tzinfo=timezone.utc)
+
+
+def test_a_first_attempt_canceled_just_before_its_slot_is_not_planned_again():
+    # Queued by a scheduler whose clock is ahead of the database's.
+    slot = datetime(2026, 1, 5, 2, tzinfo=timezone.utc)
+    early = slot - timedelta(seconds=2)
+    canceled = _run(RunStatus.CANCELED, queued_at=early, completed_at=early, scheduled_for=slot)
+
+    assert upcoming_run(_timed(), canceled).at == slot + timedelta(days=1)

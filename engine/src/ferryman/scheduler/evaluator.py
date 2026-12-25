@@ -116,6 +116,16 @@ def a_jobs_step(run) -> bool:
     return run.job_run_id is not None or run.job_deleted
 
 
+def _slot_taken(run) -> datetime | None:
+    # A retry canceled while it waited out its backoff never came to its slot: the set times from
+    # the cancel on are still to run. A first attempt's slot is a set time, which it took whatever
+    # became of it.
+    slot, ended = in_utc(run.scheduled_for), in_utc(run.completed_at)
+    if run.status == RunStatus.CANCELED and run.attempt > 1 and slot is not None and ended is not None:
+        return min(slot, ended)
+    return slot
+
+
 def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     # The one rule for what the scheduler queues next, read by both of its passes and by the
     # API's "next run": a second copy would drift, and a wrong prediction is worse than none.
@@ -160,7 +170,7 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
         last_run_completed_at=last_run.completed_at if last_run else None,
         last_run_duration_seconds=duration,
         first_run_at=pipeline.created_at,
-        last_run_scheduled_for=last_run.scheduled_for if last_run else None,
+        last_run_scheduled_for=_slot_taken(last_run) if last_run else None,
         schedule_since=pipeline.schedule_since,
     )
     if at is None:
