@@ -1503,3 +1503,33 @@ def test_a_run_from_before_values_were_kept_is_not_retried_past_a_step_whose_val
     r = client.post(f"/job-runs/{run['id']}/retry")
     assert r.status_code == 409
     assert "which this run would not run" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("refusal", ["no access", "no jobs:sql"])
+def test_a_save_that_is_refused_locks_no_connection(client, user, seeded, api_engine, monkeypatch, refusal):
+    # It waited on, and held up, edits of connections its caller can't use.
+    login(client, user)
+    if refusal == "no access":
+        with Session(api_engine) as s:
+            s.get(Connection, uuid.UUID(seeded["warehouse"])).access_teams = []
+            s.commit()
+        monkeypatch.setattr("ferryman.api.connection_access.in_a_team", lambda *_: False)
+    else:
+
+        def refuse(_actor):
+            raise HTTPException(status_code=403, detail="Missing permission: jobs:sql")
+
+        monkeypatch.setattr("ferryman.api.routes.jobs._require_sql", refuse)
+    locked = []
+
+    def spy(state):
+        if state.is_select and state.statement._for_update_arg is not None:
+            locked.append(state.statement)
+
+    sa.event.listen(Session, "do_orm_execute", spy)
+    try:
+        r = client.post("/jobs", json={"name": "sql", "steps": [_sql(seeded)]})
+    finally:
+        sa.event.remove(Session, "do_orm_execute", spy)
+
+    assert r.status_code == 403 and locked == []

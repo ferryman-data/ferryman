@@ -57,11 +57,11 @@ def create_job(
     actor: Principal = Depends(require("connections:use", "jobs:create")),
     db: Session = Depends(get_session),
 ):
-    svc.lock_sql_connections(db, body.steps)
     if svc.writes_sql(db, actor.tenant_id, None, body.steps) or svc.changes_parameters(
         db, actor.tenant_id, None, body.parameters
     ):
         _require_sql(actor)
+    svc.lock_sql_connections(db, actor, body.steps)
     _require_use(db, actor, svc.connections_named(db, actor.tenant_id, body.steps), referenced=True)
     out = svc.create_job(db, actor, body)
     detail = {"steps": _steps_named(out)} | ({"parameters": out["parameters"]} if out["parameters"] else {})
@@ -83,11 +83,11 @@ def update_job(
 ):
     svc.lock_job(db, actor.tenant_id, job_id)
     if body.steps is not None:
-        svc.lock_sql_connections(db, body.steps)
-    _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
-    if body.steps is not None:
         if svc.writes_sql(db, actor.tenant_id, job_id, body.steps):
             _require_sql(actor)
+        svc.lock_sql_connections(db, actor, body.steps)
+    _require_use(db, actor, svc.connections_of(db, actor.tenant_id, job_id))
+    if body.steps is not None:
         _require_use(db, actor, svc.connections_named(db, actor.tenant_id, body.steps), referenced=True)
     if body.parameters is not None and svc.changes_parameters(db, actor.tenant_id, job_id, body.parameters):
         _require_sql(actor)

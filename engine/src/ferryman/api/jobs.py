@@ -218,11 +218,11 @@ def connections_of(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> set[
     return _acts_through(_step_rows(db, [job_id])[job_id])
 
 
-def lock_sql_connections(db: Session, steps) -> None:
+def lock_sql_connections(db: Session, actor: Principal, steps) -> None:
     # As a pipeline's create locks its two (lock_connections), and before the save locks its
     # pipelines: an edit that ends a connection's use as a destination, or its delete, holds the
     # same lock while it looks for the SQL steps on it, so it and a step's save never both commit.
-    lock_connections(db, [step.connection_id for step in steps if step.kind == _SQL])
+    lock_connections(db, actor, [step.connection_id for step in steps if step.kind == _SQL])
 
 
 def lock_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:

@@ -16,6 +16,7 @@ from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 from ferryman import data_loss, jobs
+from ferryman.api import connection_access as access
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.principal import Principal
@@ -743,14 +744,19 @@ def _source_stream_problem(
     return None, losses
 
 
-def lock_connections(db: Session, ids: Iterable[uuid.UUID]) -> None:
+def lock_connections(db: Session, actor: Principal, ids: Iterable[uuid.UUID]) -> None:
     # Locked and read afresh, in id order, before the route checks access to them and create
     # reads them: a connection edit locks its row while it works out the pipelines it moves, so
     # a pipeline made meanwhile waits, and is then either among them or made on the new
-    # settings, under the access they now have.
+    # settings, under the access they now have. Access is asked for before the lock too: a request
+    # that will be refused never holds up someone else's edit.
+    ids = set(ids)
+    for connection_id, usable in access.usable_connections(db, actor, ids).items():
+        if not usable:
+            access.require_use(db, actor, uuid.UUID(connection_id))
     db.scalars(
         select(Connection)
-        .where(Connection.id.in_(set(ids)))
+        .where(Connection.tenant_id == actor.tenant_id, Connection.id.in_(ids))
         .order_by(Connection.id)
         .with_for_update()
         .execution_options(populate_existing=True)
