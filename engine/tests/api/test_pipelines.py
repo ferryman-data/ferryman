@@ -1537,13 +1537,13 @@ def test_a_failed_run_with_retries_left_reports_the_retry(client, user, api_engi
     login(client, user)
     s, d = _connections(client)
     p = client.post("/pipelines", json=_payload(s, d)).json()
-    failed = datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc)
+    failed = datetime(2030, 1, 1, 12, 0, 7, tzinfo=timezone.utc)
     _add_run(api_engine, user, p["id"], "FAILED", failed, failed, attempt=2)
 
     got = client.get(f"/pipelines/{p['id']}").json()["next_run"]
 
     # defaults: 60 s retry delay, doubled per attempt already made
-    assert got == {"at": "2030-01-01T12:02:00+00:00", "attempt": 3, "kind": "retry"}
+    assert got == {"at": "2030-01-01T12:02:07+00:00", "attempt": 3, "kind": "retry"}
 
 
 def test_next_run_is_listed_with_the_pipelines(client, user):
