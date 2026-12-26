@@ -384,6 +384,24 @@ def test_a_retry_canceled_while_it_waited_skips_no_set_time():
     assert upcoming_run(timed, ran).at == datetime(2026, 1, 6, 2, tzinfo=timezone.utc)
 
 
+def test_a_set_time_a_canceled_retry_was_waiting_for_takes_a_slot_of_its_own():
+    # The canceled run keeps (pipeline, slot), so the same slot was refused on every tick.
+    slot = datetime(2026, 1, 5, 2, tzinfo=timezone.utc)
+    canceled = _run(
+        RunStatus.CANCELED,
+        attempt=2,
+        queued_at=slot - timedelta(minutes=1),
+        completed_at=slot - timedelta(seconds=30),
+        scheduled_for=slot,
+    )
+
+    plan = upcoming_run(_timed(), canceled)
+
+    assert plan.at == slot + timedelta(microseconds=1)
+    ran = _run(RunStatus.SUCCEEDED, queued_at=slot, completed_at=slot, scheduled_for=plan.at)
+    assert upcoming_run(_timed(), ran).at == slot + timedelta(days=1)
+
+
 def test_a_first_attempt_canceled_just_before_its_slot_is_not_planned_again():
     # Queued by a scheduler whose clock is ahead of the database's.
     slot = datetime(2026, 1, 5, 2, tzinfo=timezone.utc)

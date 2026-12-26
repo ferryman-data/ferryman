@@ -321,6 +321,8 @@ class SchedulerService:
         # (#126); a scheduled run or a next part only once it is due.
         if plan.kind != "retry" and plan.at > datetime.now(timezone.utc):
             return
+        if jobs.still_runs(self._session, pipeline, last_run):
+            return
 
         outcome = self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt)
         if outcome == "queued":

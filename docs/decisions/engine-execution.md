@@ -544,18 +544,20 @@ From the review of the whole project (2026-12-24), each shown by a test that fai
 A pipeline taken out of a job kept its last failed step as its latest run: the scheduler read it as a retry still owed, and queued neither the retry (a job's step is the job's to retry) nor the schedule.
 A deleted job did the opposite: its runs lost `job_run_id`, so the scheduler took a manual pipeline's capped read as its own to carry on.
 `pipeline_runs.job_deleted` (migration 0065) keeps what the lost id said, and `evaluator.a_jobs_step` is the one test for both.
-A canceled retry kept the time it had been waiting for, and every set time up to it counted as run: a canceled run now counts by when it was queued.
+A canceled retry kept the time it had been waiting for, and every set time up to it counted as run: a canceled retry now counts up to when it was canceled.
+Its row keeps the slot it waited for, which the unique index would refuse again, so a set time that falls on that very instant is planned a microsecond later (Copilot's review of #671).
+A pipeline taken out of its job while a job run still owes it a retry waits for that job run: its own schedule's run would take the retry's place (the same review).
 Pausing a manual pipeline between two parts of a capped read canceled the queued part, and nothing queued it again on resume, though the guide says the next part starts at once.
 
 **A tick lost to one deleted pipeline.**
 Every commit in the scheduler's pass expires the pipelines still to come. One deleted meanwhile raised `ObjectDeletedError` on its first attribute, and again on its id in the handler's own log line, which ended the tick.
 
 **Run, then claim.**
-A cancel updates the run and deletes its claim. The stale-claim sweep and a worker's start did the reverse, so PostgreSQL aborted one of the two and the cancel could answer 500. Everything now locks the run first, and several runs in id order.
+A cancel updates the run and deletes its claim. The stale-claim sweep and a worker's start did the reverse, so PostgreSQL aborted one of the two and the cancel could answer 500. Everything now locks the run first, and several runs in id order, a pipeline's delete included.
 
 **Jobs.**
 A queued step whose pipeline was disabled ended as a cancel, so the job run was canceled without an alert. `CancelCause.DISABLE` says which it was, and the job run fails, as it does when it reaches a disabled pipeline.
-A job is now saved holding the lock of each connection its SQL steps run on, as a pipeline's create does: the edit that ends a connection's use as a destination looked for steps on it, found none, and both committed.
+A job is now saved holding the lock of each connection its SQL steps run on, as a pipeline's create does: the edit that ends a connection's use as a destination looked for steps on it, found none, and both committed. The caller's access is checked before the lock, so a save that will be refused holds nobody up, and again under it, as it may have changed.
 A SQL step's last retry waits at most 24 hours, a pipeline's own limit: ten retries from an hour waited 21 days.
 A job with a step on a disabled connection could not be saved at all, even to remove the step's neighbor: only adding a step there is refused.
 

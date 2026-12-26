@@ -511,12 +511,14 @@ def holding_connections(db: Session, pipeline_ids: Iterable[uuid.UUID]) -> dict:
 
 
 def _one(db: Session, p) -> dict:
+    last = _latest_runs(db, [p.id]).get(p.id)
     return _serialize(
         p,
-        _latest_runs(db, [p.id]).get(p.id),
+        last,
         *_places(db, [p])[p.id],
         held_by=holding_connections(db, [p.id]).get(p.id),
         job=jobs.job_of_pipeline(db, [p.id]).get(p.id),
+        job_runs_it=jobs.still_runs(db, p, last),
     )
 
 
@@ -532,6 +534,7 @@ def _serialize(
     *,
     held_by=None,
     job=None,
+    job_runs_it=False,
 ) -> dict:
     return {
         "id": str(p.id),
@@ -569,8 +572,9 @@ def _serialize(
         "data_loss_unacknowledged": p.data_loss_unacknowledged or [],
         "status": p.status.value,
         "last_run": _run_summary(last_run),
-        # Nothing is queued for a pipeline its connection holds, whatever its schedule says.
-        "next_run": None if held_by else _next_run(p, last_run),
+        # Nothing is queued for a pipeline its connection holds, whatever its schedule says, nor
+        # for one a job run it was taken out of still runs.
+        "next_run": None if held_by or job_runs_it else _next_run(p, last_run),
         "held_by": held_by,
         "reads_from": reads_from,
         "writes_to": writes_to,
@@ -856,7 +860,17 @@ def list_pipelines(db: Session, tenant_id: uuid.UUID, status=None, name: str | N
     places = _places(db, rows)
     held = holding_connections(db, [p.id for p in rows])
     in_job = jobs.job_of_pipeline(db, [p.id for p in rows])
-    return [_serialize(p, latest.get(p.id), *places[p.id], held_by=held.get(p.id), job=in_job.get(p.id)) for p in rows]
+    return [
+        _serialize(
+            p,
+            latest.get(p.id),
+            *places[p.id],
+            held_by=held.get(p.id),
+            job=in_job.get(p.id),
+            job_runs_it=jobs.still_runs(db, p, latest.get(p.id)),
+        )
+        for p in rows
+    ]
 
 
 def _pipeline(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, lock=False) -> Pipeline:
@@ -1390,13 +1404,6 @@ def delete_pipeline(
 def _delete_rows(db: Session, row: Pipeline) -> None:
     # A subquery, not a list of ids: one bound parameter per run is slow for a long history
     # and fails past the driver's parameter limit.
-    db.execute(
-        sa_delete(RunClaim).where(RunClaim.run_id.in_(select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id)))
-    )
-    db.execute(sa_delete(SchemaChangeEvent).where(SchemaChangeEvent.pipeline_id == row.id))
-    db.execute(sa_delete(PipelineRun).where(PipelineRun.pipeline_id == row.id))
-    db.delete(row)
-    db.commit()
     # Runs before their claims, in id order, as everything that takes both does: a claim left by a
     # worker that went silent after its run ended is one a sweep may be taking.
     claimed = exists().where(RunClaim.run_id == PipelineRun.id)
@@ -1406,3 +1413,10 @@ def _delete_rows(db: Session, row: Pipeline) -> None:
         .order_by(PipelineRun.id)
         .with_for_update()
     ).all()
+    db.execute(
+        sa_delete(RunClaim).where(RunClaim.run_id.in_(select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id)))
+    )
+    db.execute(sa_delete(SchemaChangeEvent).where(SchemaChangeEvent.pipeline_id == row.id))
+    db.execute(sa_delete(PipelineRun).where(PipelineRun.pipeline_id == row.id))
+    db.delete(row)
+    db.commit()

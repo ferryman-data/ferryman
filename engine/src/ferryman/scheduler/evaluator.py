@@ -195,4 +195,8 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     )
     if at is None:
         return None
+    if last_run is not None and at == in_utc(last_run.scheduled_for):
+        # A retry canceled just before its time, which was a set time too: its row keeps that slot,
+        # and the dedup index would refuse it on every tick.
+        at += timedelta(microseconds=1)
     return UpcomingRun(at=at, attempt=1, kind="scheduled")

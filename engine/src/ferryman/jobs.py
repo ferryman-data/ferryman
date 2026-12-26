@@ -588,6 +588,18 @@ def runs_pipeline(session: Session, pipeline: Pipeline) -> tuple[str, bool] | No
     return None
 
 
+def still_runs(session: Session, pipeline: Pipeline, last_run: PipelineRun | None) -> bool:
+    # Whether a pipeline taken out of its job and given a schedule is still being run by a job run
+    # queued before that, which keeps its steps: the schedule waits, or its run would take the
+    # place of the attempt that job run owes. Asked only when its latest run was a step.
+    return (
+        pipeline.schedule_type != ScheduleType.MANUAL
+        and last_run is not None
+        and last_run.job_run_id is not None
+        and runs_pipeline(session, pipeline) is not None
+    )
+
+
 def _ended(name: str, pipeline: Pipeline, last: PipelineRun):
     if last.status == RunStatus.SUCCEEDED:
         return _DONE
