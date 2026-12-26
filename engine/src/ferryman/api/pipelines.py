@@ -1397,3 +1397,12 @@ def _delete_rows(db: Session, row: Pipeline) -> None:
     db.execute(sa_delete(PipelineRun).where(PipelineRun.pipeline_id == row.id))
     db.delete(row)
     db.commit()
+    # Runs before their claims, in id order, as everything that takes both does: a claim left by a
+    # worker that went silent after its run ended is one a sweep may be taking.
+    claimed = exists().where(RunClaim.run_id == PipelineRun.id)
+    db.scalars(
+        select(PipelineRun.id)
+        .where(PipelineRun.pipeline_id == row.id, claimed)
+        .order_by(PipelineRun.id)
+        .with_for_update()
+    ).all()

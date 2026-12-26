@@ -225,3 +225,43 @@ def test_a_job_saved_while_its_sql_steps_connection_stops_being_a_destination_is
     with Session(engine) as s:
         assert s.scalar(sa.select(sa.func.count()).select_from(Job)) == 0
     engine.dispose()
+
+
+def test_a_delete_and_the_sweep_of_a_claim_left_behind_do_not_deadlock(pg_config):
+    # A claim outlives its run when the worker went silent after the run ended. The delete took
+    # the claim and then the run; the sweep, and a worker's start, take the run and then the claim.
+    engine = sa.create_engine(
+        f"postgresql+psycopg2://{pg_config['user']}:{pg_config['password']}"
+        f"@{pg_config['host']}:{pg_config['port']}/{pg_config['dbname']}"
+    )
+    Base.metadata.create_all(engine)
+    _, pipeline_id = _seed(engine)
+    with Session(engine) as s:
+        run = s.scalars(sa.select(PipelineRun)).one()
+        run_id = run.id
+        run.status = RunStatus.SUCCEEDED
+        s.add(RunClaim(run_id=run_id, worker_id="gone", claimed_at=datetime.now(timezone.utc) - timedelta(hours=1)))
+        s.commit()
+    outcome: dict = {}
+
+    def delete():
+        try:
+            with Session(engine) as s:
+                pipelines_service._delete_rows(s, s.get(Pipeline, pipeline_id))
+        except BaseException as exc:  # reported through the assertions below
+            outcome["delete"] = exc
+
+    deleter = threading.Thread(target=delete)
+    with Session(engine) as sweeping:
+        sweeping.get(PipelineRun, run_id, with_for_update=True)
+        deleter.start()
+        deleter.join(1)
+        assert deleter.is_alive(), outcome
+        sweeping.execute(sa.delete(RunClaim).where(RunClaim.run_id == run_id))
+        sweeping.commit()
+    deleter.join(15)
+
+    assert outcome == {}
+    with Session(engine) as s:
+        assert s.get(Pipeline, pipeline_id) is None
+    engine.dispose()
