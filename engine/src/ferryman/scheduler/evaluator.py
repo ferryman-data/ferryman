@@ -89,7 +89,12 @@ def retry_after(pipeline, last_run) -> UpcomingRun | None:
         return None
     failed_at = in_utc(last_run.completed_at or last_run.queued_at)
     delay = pipeline.retry_delay_seconds * (2 ** (last_run.attempt - 1))
-    return UpcomingRun(at=failed_at + timedelta(seconds=delay), attempt=last_run.attempt + 1, kind="retry")
+    at = failed_at + timedelta(seconds=delay)
+    if at.second == 0 and at.microsecond == 0:
+        # Never on a whole minute, which can be a set time: a retry canceled while it waited keeps
+        # its slot (uix_pipeline_run_scheduled), and that set time would be refused on every tick.
+        at += timedelta(microseconds=1)
+    return UpcomingRun(at=at, attempt=last_run.attempt + 1, kind="retry")
 
 
 def left_more(last_run) -> bool:
@@ -195,8 +200,4 @@ def upcoming_run(pipeline, last_run) -> UpcomingRun | None:
     )
     if at is None:
         return None
-    if last_run is not None and at == in_utc(last_run.scheduled_for):
-        # A retry canceled just before its time, which was a set time too: its row keeps that slot,
-        # and the dedup index would refuse it on every tick.
-        at += timedelta(microseconds=1)
     return UpcomingRun(at=at, attempt=1, kind="scheduled")

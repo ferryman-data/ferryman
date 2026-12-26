@@ -545,7 +545,7 @@ A pipeline taken out of a job kept its last failed step as its latest run: the s
 A deleted job did the opposite: its runs lost `job_run_id`, so the scheduler took a manual pipeline's capped read as its own to carry on.
 `pipeline_runs.job_deleted` (migration 0065) keeps what the lost id said, and `evaluator.a_jobs_step` is the one test for both.
 A canceled retry kept the time it had been waiting for, and every set time up to it counted as run: a canceled retry now counts up to when it was canceled.
-Its row keeps the slot it waited for, which the unique index would refuse again, so a set time that falls on that very instant is planned a microsecond later (Copilot's review of #671).
+Its row keeps the slot it waited for, which the unique index would refuse again, so a retry that would fall on a whole minute, which can be a set time, is planned a microsecond after it (Copilot's reviews of #671): decided there, no later run needs to look through the history for the slot.
 A pipeline taken out of its job while a job run still owes it a retry waits for that job run: its own schedule's run would take the retry's place (the same review).
 Pausing a manual pipeline between two parts of a capped read canceled the queued part, and nothing queued it again on resume, though the guide says the next part starts at once.
 

@@ -235,7 +235,7 @@ def test_nothing_is_planned_while_a_run_is_in_flight():
 
 
 def test_a_failure_with_retries_left_plans_a_retry_with_backoff_from_the_failure():
-    failed = _FIRST + timedelta(minutes=5)
+    failed = _FIRST + timedelta(minutes=5, seconds=7)
     last = _run(RunStatus.FAILED, attempt=2, completed_at=failed)
 
     plan = upcoming_run(_pipeline(retry_delay_seconds=60, max_retries=3), last)
@@ -270,11 +270,11 @@ def test_once_retries_run_out_the_normal_schedule_resumes_at_attempt_one():
 
 
 def test_naive_datetimes_from_sqlite_are_read_as_utc():
-    last = _run(RunStatus.FAILED, completed_at=datetime(2026, 1, 1, 12, 0))
+    last = _run(RunStatus.FAILED, completed_at=datetime(2026, 1, 1, 12, 0, 7))
 
     plan = upcoming_run(_pipeline(retry_delay_seconds=60), last)
 
-    assert plan.at == datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc)
+    assert plan.at == datetime(2026, 1, 1, 12, 1, 7, tzinfo=timezone.utc)
 
 
 _AT_TWO = {"times": ["02:00"], "time_zone": "UTC"}
@@ -384,22 +384,19 @@ def test_a_retry_canceled_while_it_waited_skips_no_set_time():
     assert upcoming_run(timed, ran).at == datetime(2026, 1, 6, 2, tzinfo=timezone.utc)
 
 
-def test_a_set_time_a_canceled_retry_was_waiting_for_takes_a_slot_of_its_own():
-    # The canceled run keeps (pipeline, slot), so the same slot was refused on every tick.
-    slot = datetime(2026, 1, 5, 2, tzinfo=timezone.utc)
-    canceled = _run(
-        RunStatus.CANCELED,
-        attempt=2,
-        queued_at=slot - timedelta(minutes=1),
-        completed_at=slot - timedelta(seconds=30),
-        scheduled_for=slot,
-    )
+def test_a_retry_never_takes_the_slot_of_a_set_time():
+    # Canceled while it waited, it keeps (pipeline, slot): the set time was refused on every tick
+    # from then on, whatever ran in between.
+    six = datetime(2026, 1, 5, 18, tzinfo=timezone.utc)
+    timed = _timed({"times": ["10:00", "18:00"], "time_zone": "UTC"})
+    failed = _run(RunStatus.FAILED, completed_at=six - timedelta(seconds=timed.retry_delay_seconds))
 
-    plan = upcoming_run(_timed(), canceled)
+    retry = upcoming_run(timed, failed)
 
-    assert plan.at == slot + timedelta(microseconds=1)
-    ran = _run(RunStatus.SUCCEEDED, queued_at=slot, completed_at=slot, scheduled_for=plan.at)
-    assert upcoming_run(_timed(), ran).at == slot + timedelta(days=1)
+    assert (retry.kind, retry.at) == ("retry", six + timedelta(microseconds=1))
+    at_ten = six - timedelta(hours=8)
+    ran = _run(RunStatus.SUCCEEDED, queued_at=at_ten, completed_at=at_ten, scheduled_for=at_ten)
+    assert upcoming_run(timed, ran).at == six
 
 
 def test_a_first_attempt_canceled_just_before_its_slot_is_not_planned_again():
