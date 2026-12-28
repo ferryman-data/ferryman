@@ -112,7 +112,7 @@ def read_secret(store_name: str, settings: dict, token: str, name: str) -> str:
         f"https://{host}/secrets/{urllib.parse.quote(name, safe='')}?api-version={_API_VERSION}",
         headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
     )
-    opener = pinned_opener(host, check_endpoint(host, 443))
+    opener = pinned_opener(host, check_endpoint(host, 443, https=True))
     try:
         with opener.open(request, timeout=CONNECT_TIMEOUT_SECONDS) as response:
             body = json.load(response)

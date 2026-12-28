@@ -312,7 +312,7 @@ def test_connect_signs_in_with_the_sas_to_the_checked_address(storage):
     assert urllib.parse.urlsplit(url).query.endswith(SAS)
     assert "authorization" not in headers
     assert headers["x-ms-version"] == blob._API_VERSION
-    azure_blob.check_endpoint.assert_called_once_with(HOST, 443)
+    azure_blob.check_endpoint.assert_called_once_with(HOST, 443, https=True)
     (host, address), _ = storage.pinned.call_args
     assert (host, address) == (HOST, "192.0.2.10")
 
@@ -3169,3 +3169,79 @@ def test_editing_takes_the_columns_the_last_run_saved_without_listing(storage):
     schema = _setting_up(DiscoveryMode.SAVED, {"file_format": "csv"}).discover("sales")
     assert schema.sampled is False and list(schema.columns)[:2] == ["id", "name"]
     assert len(_folder_listings(storage)) == 1
+
+
+# --- values a file may hold that a run can't -----------------------------------------------------
+
+
+@pytest.mark.parametrize("payload", [False, True])
+def test_half_a_character_names_its_file_and_row(storage, payload):
+    storage.put("sales/a.jsonl", b'{"id": 1, "v": "ok"}\n{"id": 2, "v": "\\ud83d"}\n', NOW)
+    source = _source(options={"file_format": "jsonl", "json_columns": "payload" if payload else "fields"})
+    with pytest.raises(PipelineConfigError, match=r"sales/a.jsonl, row 2.* half of a character"):
+        _rows(source)
+
+
+def test_a_long_csv_field_is_read_whole(storage):
+    storage.put("sales/a.csv", b"id,doc\n1," + b"x" * 200_000 + b"\n", NOW)
+    assert [len(r["doc"]) for r in _rows(_source())] == [200_000]
+
+
+def test_a_date_past_the_year_9999_names_its_file_and_column(storage):
+    table = pa.table({"id": [1], "until": pa.array([2_932_897], pa.date32())})
+    storage.put("sales/a.parquet", _parquet(table), NOW)
+    with pytest.raises(PipelineConfigError, match="sales/a.parquet: until holds a date or time outside the years"):
+        _rows(_source())
+
+
+def test_files_held_ahead_stay_within_the_limit_however_many_are_fetched_at_once(storage, monkeypatch, mocker):
+    monkeypatch.setenv("FERRYMAN_BLOB_READ_CONCURRENCY", "8")
+    mocker.patch.object(folder_source, "_PREFETCH_BYTES", 100)
+    held, most = set(), 0
+    for i in range(12):
+        body = b"id\n" + f"{i}\n".encode() * (1 if i % 2 else 30)
+        storage.put(f"sales/{i:02}.csv", body, NOW - timedelta(hours=2) + timedelta(minutes=i))
+    files = sorted(storage.containers["data"])
+    size = {name: len(storage.containers["data"][name][0]) for name in files}
+    source = _source()
+    source.discover("sales")
+    asked = []
+    download = folder_source._download
+
+    def downloading(service, container, blob, canceled):
+        asked.append(blob.name)
+        return download(service, container, blob, canceled)
+
+    mocker.patch.object(folder_source, "_download", downloading)
+    read = 0
+    for record in source.extract("sales", None):
+        read = files.index(record.data["_file"])
+        held = {name for name in asked if files.index(name) > read}
+        most = max(most, sum(size[name] for name in held))
+    # One file may take what is held past the limit, never one after another.
+    assert 0 < most < 100 + max(size.values())
+
+
+def test_a_tiny_decimal_watermark_is_written_without_an_exponent(delta):
+    values = pa.array([Decimal("0.0000000001"), Decimal("0.0000000002")], pa.decimal128(20, 10))
+    write_deltalake(str(delta("t")), pa.table({"id": [1, 2], "amount": values}))
+    assert sorted(r["id"] for r in _rows(_source(), "t", state=_cursor("amount", "2E-10"))) == [2]
+
+
+def test_cdc_reads_a_table_with_a_column_named_rank(delta):
+    path = str(delta("sales"))
+    write_deltalake(path, pa.table({"id": [1], "v": ["a"], "_rank": [7]}), configuration=FEED)
+    source = _source()
+    _cdc(source)
+    place = source.checkpoint()
+    write_deltalake(path, pa.table({"id": [2], "v": ["b"], "_rank": [8]}), mode="append")
+    records = list(source.extract("sales", read_of({"slot": "s", "lsn": None, "table": "sales", "checkpoint": place})))
+    assert [(r.data["id"], r.data["_rank"]) for r in records] == [(2, 8)]
+
+
+def test_a_store_that_fails_part_way_through_a_delta_read_is_retried(delta):
+    from deltalake.exceptions import DeltaError
+
+    with pytest.raises(ConnectionError, match="Could not read the Delta table sales from Azure Storage"):
+        with folder_source._delta_errors("sales", "Azure Storage"):
+            raise DeltaError("Parquet error: Object Store error: Generic S3 error: Error performing GET http://x in 1s")

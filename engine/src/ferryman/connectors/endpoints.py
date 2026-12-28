@@ -31,10 +31,19 @@ class Endpoint:
     control_plane: bool
 
 
-# Metadata and platform services that sit outside the link-local range: AWS's over IPv6, Azure's
-# WireServer, Alibaba Cloud's and Oracle Cloud's.
+# Metadata and platform services that sit outside the link-local range: AWS's over IPv6 and its EKS
+# Pod Identity agent's, Google Cloud's over IPv6, Azure's WireServer, Alibaba Cloud's and Oracle
+# Cloud's.
 _METADATA = frozenset(
-    ipaddress.ip_address(a) for a in ("fd00:ec2::254", "168.63.129.16", "100.100.100.200", "192.0.0.192")
+    ipaddress.ip_address(a)
+    for a in (
+        "fd00:ec2::254",
+        "fd00:ec2::23",
+        "fd20:ce::254",
+        "168.63.129.16",
+        "100.100.100.200",
+        "192.0.0.192",
+    )
 )
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 _IPV4_COMPATIBLE = ipaddress.ip_network("::/96")
@@ -112,7 +121,7 @@ def _database_hosts(url) -> list[tuple[str, int]]:
     return out
 
 
-def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoint:
+def check_endpoint(host: str, port: int, *, destination: bool = False, https: bool = False) -> Endpoint:
     # Connections are user-supplied, so the API and worker would otherwise connect wherever
     # a member points them. Private networks stay reachable — reaching internal databases is
     # the product's job — but not link-local (cloud metadata) and not Ferryman's own
@@ -125,6 +134,10 @@ def check_endpoint(host: str, port: int, *, destination: bool = False) -> Endpoi
             f"{host!r} is not a single host name or address; host lists and socket paths are not allowed"
         )
     resolved = _resolve(host, port)
+    if not resolved and https and proxied(host):
+        # Behind an egress proxy a name may be known to the proxy alone, which makes the
+        # connection: there is no address here to check or to connect to.
+        return Endpoint("", control_plane=False)
     if not resolved:
         # Left to the driver, a name could fail this lookup and answer the driver's.
         raise UnresolvedHost(f"could not resolve host name {host!r}")

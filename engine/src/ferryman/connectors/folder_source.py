@@ -20,8 +20,17 @@ from typing import Any, cast
 
 from ferryman.connectors.arrow_hex import hex_of
 from ferryman.connectors.base import BaseSource, ChangeRead, IncrementalRead, JsonText, Read, SourceSchema, StreamLevel
-from ferryman.connectors.json_values import _INT_RANGES, _base, _fit, _json_text, _json_type, _kind, _wider
-from ferryman.connectors.object_store import _DELTA_LOG, FileStore, StoredFile, _delta_reason, _tables
+from ferryman.connectors.json_values import (
+    _INT_RANGES,
+    HALF_CHARACTER,
+    _base,
+    _fit,
+    _json_text,
+    _json_type,
+    _kind,
+    _wider,
+)
+from ferryman.connectors.object_store import _DELTA_LOG, FileStore, StoredFile, _delta_reason, _store_failed, _tables
 from ferryman.enums import DiscoveryMode, Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Batch, Record
@@ -75,6 +84,10 @@ _CHUNK_BYTES = 1 << 20
 _PREFETCH_FILE_BYTES = 8 << 20
 _PREFETCH_BYTES = 64 << 20
 _PARQUET_BATCH_ROWS = 10_000
+# The longest value a CSV field may hold: Python's own limit is 131,072 characters, which a document
+# passes. A stray quotation mark reads the rest of its file as one field, so there is one at all.
+_CSV_FIELD_CHARS = 64 << 20
+csv.field_size_limit(_CSV_FIELD_CHARS)
 # About how much text of Parquet files is handed over as one batch (extract_batches), as the
 # database sources gather theirs. A file is read _PARQUET_BATCH_ROWS at a time on either path.
 _BATCH_BYTES = 8 << 20
@@ -240,6 +253,28 @@ def _microseconds(batch):
             column = column.cast(pa.time64("us"), safe=False)
         columns.append(column)
     return pa.RecordBatch.from_arrays(columns, names=batch.schema.names)
+
+
+class _OutOfRange(ValueError):
+    # A date or time Python can't hold, which stops at the year 9999. Raised with the column's name.
+    def at(self, place: str) -> PipelineConfigError:
+        return PipelineConfigError(
+            f"{place}: {self} holds a date or time outside the years 1 to 9999, which can't be read"
+        )
+
+
+def _as_rows(batch) -> list[dict]:
+    batch = _microseconds(batch)
+    try:
+        return batch.to_pylist()
+    except (ValueError, OverflowError):
+        # Python's own words quote the value and name no column.
+        for name, column in zip(batch.schema.names, batch.columns):
+            try:
+                column.to_pylist()
+            except (ValueError, OverflowError):
+                raise _OutOfRange(name) from None
+        raise
 
 
 def _plain_decimal(column, scale: int):
@@ -805,16 +840,23 @@ class FolderSource(BaseSource):
                                     yield from gathered()
                                 continue
                             yield from gathered()
-                            listed = _microseconds(piece).to_pylist()
+                            try:
+                                listed = _as_rows(piece)
+                            except _OutOfRange as exc:
+                                raise exc.at(blob.name) from None
                         else:
-                            listed = (piece,)
+                            listed = [piece]
                         for row in listed:
                             row_number += 1
                             count += 1
                             if payload:
-                                yield self._record(
-                                    stream, blob, row_number, {PAYLOAD_COLUMN: JsonText(_json_text(row))}
-                                )
+                                try:
+                                    whole = JsonText(_json_text(row))
+                                except ValueError:
+                                    raise PipelineConfigError(
+                                        f"{blob.name}, row {row_number} holds {HALF_CHARACTER}"
+                                    ) from None
+                                yield self._record(stream, blob, row_number, {PAYLOAD_COLUMN: whole})
                                 continue
                             # A column list never copies a column the newest files don't have (#210).
                             unknown = [c for c in row if c not in data_columns] if self.copied_columns is None else []
@@ -1060,14 +1102,17 @@ class FolderSource(BaseSource):
         held, upcoming = 0, iter(files)
         try:
             while True:
-                for blob in upcoming:
+                # The first file whatever is held, or a read would never begin.
+                while not window or (len(window) < self._concurrency and held < _PREFETCH_BYTES):
+                    ahead = next(upcoming, None)
+                    if ahead is None:
+                        break
+                    blob = ahead
                     if blob.size > _PREFETCH_FILE_BYTES:
                         window.append((blob, None))
                     else:
                         window.append((blob, pool.submit(_download, service, container, blob, canceled)))
                         held += blob.size
-                    if len(window) >= self._concurrency or held >= _PREFETCH_BYTES:
-                        break
                 if not window:
                     return
                 blob, future = window.popleft()
@@ -1402,6 +1447,8 @@ class FolderSource(BaseSource):
                 raise PipelineConfigError(f"{blob.name} has more than one column named {exc}") from None
             except pa.ArrowInvalid as exc:
                 raise PipelineConfigError(f"{blob.name} isn't readable as Parquet: {exc}") from exc
+            except _OutOfRange as exc:
+                raise exc.at(blob.name) from None
 
     @staticmethod
     def _parquet_rows(f) -> Iterator[dict]:
@@ -1410,7 +1457,7 @@ class FolderSource(BaseSource):
         file = pq.ParquetFile(f)
         _named_once(file.schema_arrow)
         for batch in file.iter_batches(batch_size=_PARQUET_BATCH_ROWS):
-            yield from _microseconds(batch).to_pylist()
+            yield from _as_rows(batch)
 
     @staticmethod
     def _parquet_chunks(f) -> Iterator:
@@ -1503,14 +1550,17 @@ class FolderSource(BaseSource):
             for batch in batches:
                 if self._canceled:
                     raise _Canceled()
-                for row in _microseconds(batch).to_pylist():
+                try:
+                    listed = _as_rows(batch)
+                except _OutOfRange as exc:
+                    raise exc.at(f"{folder}, version {version}") from None
+                for row in listed:
                     operation = Operation.INSERT if cdc else None
                     row_version = version
                     if cdc and not self._full_snapshot:
                         operation = _CHANGES[row.pop("_change_type")]
                         row_version = row.pop("_commit_version")
                         row.pop("_commit_timestamp")
-                        row.pop("_rank")
                     unknown = [c for c in row if c not in data_columns] if self.copied_columns is None else []
                     if unknown:
                         raise PipelineConfigError(
@@ -1728,7 +1778,9 @@ def _changes(table, since: int | None, version: int, key_columns: list[str] | No
         return pa.table({})
     try:
         changes = pa.table(table.load_cdf(starting_version=since + 1, ending_version=version).read_all())
-    except DeltaError:
+    except DeltaError as exc:
+        if _store_failed(exc):
+            raise
         return None
     except Exception as exc:
         if _GONE.search(str(exc)):
@@ -1737,8 +1789,14 @@ def _changes(table, since: int | None, version: int, key_columns: list[str] | No
     # delta-rs gives text as string_view, which pyarrow can't yet filter or sort a table by.
     changes = changes.cast(pa.schema([field.with_type(_plain(field.type)) for field in changes.schema]))
     changes = _left_keys(changes, key_columns)
-    rank = pc.index_in(changes.column("_change_type"), value_set=pa.array(list(_CHANGES)))
-    return changes.append_column("_rank", rank).sort_by([("_commit_version", "ascending"), ("_rank", "ascending")])
+    # Sorted by a table of its own: the source's may have a column of any name.
+    order = pa.table(
+        {
+            "version": changes.column("_commit_version"),
+            "rank": pc.index_in(changes.column("_change_type"), value_set=pa.array(list(_CHANGES))),
+        }
+    )
+    return changes.take(pc.sort_indices(order, sort_keys=[("version", "ascending"), ("rank", "ascending")]))
 
 
 def _left_keys(changes, key_columns: list[str] | None):
@@ -1823,7 +1881,7 @@ def _cursor_predicate(folder: str, fields, state: IncrementalRead) -> str:
         elif pa.types.is_date(t):
             literal = f"DATE '{date.fromisoformat(str(value)).isoformat()}'"
         elif pa.types.is_decimal(t):
-            literal = f"CAST('{Decimal(str(value))}' AS DECIMAL({t.precision},{t.scale}))"
+            literal = f"CAST('{Decimal(str(value)):f}' AS DECIMAL({t.precision},{t.scale}))"
         elif pa.types.is_integer(t):
             literal = str(int(value))
         elif pa.types.is_floating(t):
@@ -1840,7 +1898,7 @@ def _cursor_predicate(folder: str, fields, state: IncrementalRead) -> str:
 @contextmanager
 def _delta_errors(folder: str, store: str):
     # delta-rs raises a DeltaError for the table itself (no log, a protocol it can't read),
-    # which retrying doesn't change, and an OSError for the connection and Storage's refusals,
+    # which retrying doesn't change unless the store failed, and an OSError for the connection and Storage's refusals,
     # retried like the other reads'.
     from deltalake.exceptions import DeltaError
 
@@ -1849,6 +1907,10 @@ def _delta_errors(folder: str, store: str):
     except _Canceled:
         raise RuntimeError("The read was canceled") from None
     except DeltaError as exc:
+        if _store_failed(exc):
+            raise ConnectionError(
+                f"Could not read the Delta table {folder} from {store}: {_delta_reason(exc)}"
+            ) from exc
         raise PipelineConfigError(f"{folder} isn't readable as a Delta table: {_delta_reason(exc)}") from exc
     except OSError as exc:
         raise ConnectionError(f"Could not read the Delta table {folder} from {store}: {_delta_reason(exc)}") from exc

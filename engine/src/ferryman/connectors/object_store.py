@@ -1,4 +1,5 @@
 import re
+import urllib.parse
 import urllib.request
 from collections.abc import Iterable
 from contextlib import AbstractContextManager, contextmanager
@@ -90,7 +91,7 @@ def connection_pool(host: str, address: str, connections: int = 1):
         return pinned_pool(host, address, **pool_kw)
     # Through an egress proxy, which resolves the name itself: a tunnel to it.
     proxy = urllib3.util.parse_url(urllib.request.getproxies()["https"])
-    proxy_headers = urllib3.make_headers(proxy_basic_auth=proxy.auth) if proxy.auth else None
+    proxy_headers = urllib3.make_headers(proxy_basic_auth=urllib.parse.unquote(proxy.auth)) if proxy.auth else None
     manager = urllib3.ProxyManager(proxy._replace(auth=None).url, proxy_headers=proxy_headers, **pool_kw)
     return manager.connection_from_host(host, 443, scheme="https")
 
@@ -128,6 +129,14 @@ _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 _PREVIEW = "Preview of invalid data"
+# What delta-rs says of a request the store failed or never answered, whichever error it raises it as.
+_STORE_FAILED = re.compile(r"Generic (?:MicrosoftAzure|S3) error|Error performing (?:GET|HEAD|PUT|POST|DELETE) ")
+
+
+def _store_failed(exc: Exception) -> bool:
+    # A DeltaError is about the table, which a retry doesn't change, unless the store went away
+    # part way through a read, a merge or a commit: delta-rs raises that as a DeltaError too.
+    return _STORE_FAILED.search(str(exc)) is not None
 
 
 def _delta_reason(exc: Exception) -> str:

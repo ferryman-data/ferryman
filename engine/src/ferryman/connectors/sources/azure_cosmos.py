@@ -15,7 +15,7 @@ from typing import Any, cast
 from ferryman import cloud
 from ferryman.connectors.base import BaseSource, ChangeRead, JsonText, Read, SourceSchema
 from ferryman.connectors.endpoints import CONNECT_TIMEOUT_SECONDS, check_endpoint
-from ferryman.connectors.json_values import _fit, _json_text, _json_type, _kind, _wider
+from ferryman.connectors.json_values import HALF_CHARACTER, _fit, _json_text, _json_type, _kind, _wider
 from ferryman.enums import DiscoveryMode, Operation, ReadStrategy
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Record
@@ -72,6 +72,11 @@ def _client(url: str, credential):
     return CosmosClient(url, credential, enable_endpoint_discovery=False, connection_timeout=CONNECT_TIMEOUT_SECONDS)
 
 
+# The sub-statuses of a 404 that says nothing of the container's being there: a replica behind the
+# session the read is in, and a container still being made.
+_PASSING_404 = (1002, 1013)
+
+
 @contextmanager
 def _requests(what: str):
     from azure.cosmos.exceptions import CosmosHttpResponseError
@@ -81,7 +86,7 @@ def _requests(what: str):
     except CosmosHttpResponseError as exc:
         lines = str(exc.http_error_message or "").strip().splitlines()
         reason = lines[0][:200] if lines else ""
-        if exc.status_code == 404:
+        if exc.status_code == 404 and exc.sub_status not in _PASSING_404:
             raise PipelineConfigError(f"{what} wasn't found in the Azure Cosmos DB account") from None
         # A refusal is retried, as Blob Storage's: a key can be rotated back, a role granted.
         raise ConnectionError(f"Azure Cosmos DB refused {what}: HTTP {exc.status_code} {reason}".rstrip()) from None
@@ -283,7 +288,7 @@ class AzureCosmosSource(BaseSource):
                 "The account must be a Cosmos DB account's name: 3 to 44 lowercase letters, digits and hyphens"
             )
         host = f"{account}.documents.azure.com"
-        check_endpoint(host, 443)
+        check_endpoint(host, 443, https=True)
         if self.cloud_token is not None:
             credential = _Token(self.cloud_token, self.renew_cloud_token)
         elif config.get("key"):
@@ -666,7 +671,10 @@ class AzureCosmosSource(BaseSource):
         }
         body = {k: v for k, v in document.items() if k not in _SYSTEM}
         if payload:
-            row[PAYLOAD_COLUMN] = JsonText(_json_text(body))
+            try:
+                row[PAYLOAD_COLUMN] = JsonText(_json_text(body))
+            except ValueError:
+                raise PipelineConfigError(f"A document in {self._database}/{stream} holds {HALF_CHARACTER}") from None
             return row
         self._refuse_our_column(stream, body)
         # A column list never copies a property the newest documents don't have (#210).

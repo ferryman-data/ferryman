@@ -40,7 +40,7 @@ from ferryman.connectors.base import (
     removes_rows,
 )
 from ferryman.connectors.column_type import parse
-from ferryman.connectors.object_store import _DELTA_LOG, FileStore, _delta_reason
+from ferryman.connectors.object_store import _DELTA_LOG, FileStore, _delta_reason, _store_failed
 from ferryman.enums import DataLossKind, DeleteStrategy, SchemaChangeKind, TypeChangePolicy, WriteMode
 from ferryman.errors import PipelineConfigError
 from ferryman.records import Batch, Record
@@ -413,8 +413,8 @@ def _kept_name(column: str, taken: set[str], day: date | None = None) -> str:
 @contextmanager
 def _writing(folder: str, store: str):
     # delta-rs's errors as a run's outcome. Another writer's commit first is a retry; any other
-    # DeltaError is the table itself, which retrying doesn't change; an OSError is the
-    # connection or Storage's refusal. No message may carry the SAS (_delta_reason).
+    # DeltaError is the table itself, which retrying doesn't change, unless the store failed
+    # (_store_failed); an OSError is the connection or Storage's refusal. No message may carry the SAS (_delta_reason).
     from deltalake.exceptions import CommitFailedError, DeltaError
 
     try:
@@ -424,6 +424,10 @@ def _writing(folder: str, store: str):
             f"Another write to the Delta table {folder} committed first ({_delta_reason(exc)}); the run is tried again"
         ) from None
     except DeltaError as exc:
+        if _store_failed(exc):
+            raise ConnectionError(
+                f"Could not reach the Delta table {folder} on {store}: {_delta_reason(exc)}"
+            ) from None
         raise PipelineConfigError(f"Couldn't write the Delta table {folder}: {_delta_reason(exc)}") from None
     except OSError as exc:
         raise ConnectionError(f"Could not reach the Delta table {folder} on {store}: {_delta_reason(exc)}") from None
@@ -530,6 +534,10 @@ class DeltaDestination(BaseDestination):
         except TableNotFoundError:
             return None
         except DeltaError as exc:
+            if _store_failed(exc):
+                raise ConnectionError(
+                    f"Could not reach the Delta table {folder} on {self.store_name}: {_delta_reason(exc)}"
+                ) from None
             raise PipelineConfigError(f"Couldn't read the Delta table {folder}: {_delta_reason(exc)}") from None
         except OSError as exc:
             raise ConnectionError(
@@ -642,6 +650,8 @@ class DeltaDestination(BaseDestination):
         # The table's columns as they will be: (field, the current column its values come from,
         # cast to the field's type, or None for an empty one).
         plan = [(f, f.name) for f in existing]
+        # The names a column kept aside may not take: every one the table has, or this run gives it.
+        taken = {*by_name, *source_schema.columns, *CURATED}
         added = []
         rewrite = False
         for name, src_type in source_schema.columns.items():
@@ -666,7 +676,7 @@ class DeltaDestination(BaseDestination):
                     }
                 )
                 continue
-            change, plan, new = self._rebuild(folder, table, name, current, target, pk, type_change, plan, by_name)
+            change, plan, new = self._rebuild(folder, table, name, current, target, pk, type_change, plan, taken)
             changes.append(change)
             added += new
             rewrite = True
@@ -714,7 +724,7 @@ class DeltaDestination(BaseDestination):
             f.name: f.type for f in fields
         }
 
-    def _rebuild(self, folder, table, name, current, target, pk, type_change, plan, by_name):
+    def _rebuild(self, folder, table, name, current, target, pk, type_change, plan, taken):
         import pyarrow as pa
 
         cur, new = _type_name(current.type), _type_name(target)
@@ -722,7 +732,7 @@ class DeltaDestination(BaseDestination):
         if self._converts(table, name, current.type, target):
             plan = [(f.with_type(target), src) if f.name == name else (f, src) for f, src in plan]
             return {"column": name, "change": SchemaChangeKind.CONVERTED.value, "from": cur, "to": new}, plan, []
-        kept = _kept_name(name, set(by_name) | {f.name for f, _ in plan} | set(CURATED))
+        kept = _kept_name(name, taken | {f.name for f, _ in plan})
         meta = {_MARK: kept_mark(name, cur, new)}
         plan = [(f.with_name(kept).with_metadata(meta), src) if f.name == name else (f, src) for f, src in plan]
         refilling = pa.field(name, target, metadata={_MARK: REFILLING_MARK})
@@ -1389,13 +1399,15 @@ class DeltaDestination(BaseDestination):
         local_staging.release(stage.path, stage.lock)
 
     def drop_final_table(self, stream: str) -> None:
-        # Every blob under the table's folder, only when it is a Delta table.
+        # Every blob under the table's folder, only when it is a Delta table. Its log goes last: a
+        # drop that fails part way still finds a table there when it is tried again.
         folder = self._folder(stream)
         container = self._require_container()
         if not self._service.has_blobs(container, f"{folder}/{_DELTA_LOG}"):
             return
         blobs, _ = self._service.blobs(container, f"{folder}/")
-        for blob in blobs:
+        log = f"{folder}/{_DELTA_LOG}"
+        for blob in sorted(blobs, key=lambda blob: blob.name.startswith(log)):
             self._service.delete(container, blob.name)
 
     def cancel(self) -> None:
