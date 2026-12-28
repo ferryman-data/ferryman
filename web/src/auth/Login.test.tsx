@@ -59,6 +59,11 @@ describe('Login', () => {
     await waitFor(() => expect(login).toHaveBeenCalledWith('a@b.com', 'hunter2'))
   })
 
+  it('leaves an address the browser would refuse to the server, which says what is wrong', () => {
+    setup()
+    expect(document.querySelector('form')).toHaveAttribute('novalidate')
+  })
+
   it('shows the server message when login fails', async () => {
     setup(vi.fn().mockRejectedValue(new Error('Invalid credentials')))
     type('Email', 'a@b.com')

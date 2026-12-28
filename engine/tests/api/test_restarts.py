@@ -290,6 +290,9 @@ def test_a_restart_point_carries_its_watermark_as_text(client, user, api_engine)
     login(client, user)
     points = client.get(f"/pipelines/{pid}/restart-points").json()
     assert [(p["cursor_text"], p["cursor_value"]) for p in points] == [("9007199254740993", 9007199254740993)]
+    restart = client.put(f"/pipelines/{pid}/restart", json={"from": "run", "run_id": points[0]["run_id"]}).json()
+    assert restart["restart"]["cursor_text"] == "9007199254740993"
+    assert client.put(f"/pipelines/{pid}/restart", json={"from": "start"}).json()["restart"]["cursor_text"] is None
 
 
 def test_only_runs_that_stored_the_watermark_as_the_latest_did_are_restart_points(client, user, api_engine):

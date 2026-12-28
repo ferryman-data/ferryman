@@ -6,6 +6,7 @@ import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/Sche
 import type { RouteEnd } from '../lib/target'
 import { buildScheduleConfig, retryText, rowCapText, runTimeoutText, scheduleText } from '../lib/schedule'
 import type { TimedSchedule } from '../lib/schedule'
+import type { OnInvalid } from '../lib/invalidFields'
 import { behaviorName, behaviorTagClass } from '../lib/behaviorTags'
 import { unverifiedReason } from '../lib/key'
 import type { UnverifiedKey } from '../lib/key'
@@ -54,6 +55,7 @@ interface Props {
   onTimed: (t: TimedSchedule) => void
   onRunTimeout: (s: number | null) => void
   onMaxRetries: (n: number) => void
+  onInvalid?: OnInvalid
   onRetryDelay: (s: number) => void
   onName: (v: string) => void
 }
@@ -80,13 +82,20 @@ export default function ScheduleStep(p: Props) {
         onInterval={p.onInterval}
         onSla={p.onSla}
         onMinInterval={p.onMinInterval}
+        onInvalid={p.onInvalid}
       />
-      <RunTimeoutField options={p.options} seconds={p.runTimeoutSeconds} onChange={p.onRunTimeout} />
+      <RunTimeoutField
+        options={p.options}
+        seconds={p.runTimeoutSeconds}
+        onChange={p.onRunTimeout}
+        onInvalid={p.onInvalid}
+      />
       <RetryFields
         retries={p.maxRetries}
         delaySeconds={p.retryDelaySeconds}
         onRetries={p.onMaxRetries}
         onDelay={p.onRetryDelay}
+        onInvalid={p.onInvalid}
       />
 
       <div className="summary">

@@ -13,6 +13,7 @@ import ConnectorIcon from '../components/ConnectorIcon'
 import { listStatus } from '../lib/listState'
 import { connectorName, namespaceLabel } from '../lib/connectors'
 import { useErrorSlots } from '../lib/errorSlots'
+import { useLatestRequest } from '../lib/latest'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import NameFilter from '../components/NameFilter'
@@ -54,15 +55,20 @@ export default function Connections() {
   const [deleting, setDeleting] = useState(false)
   const toast = useToast()
 
+  const beginRequest = useLatestRequest()
   const load = useCallback(() => {
+    const isCurrent = beginRequest()
     return api
       .listConnections()
       .then((c) => {
+        if (!isCurrent()) return
         setConnections(c)
         setErrorFor('connections', null)
       })
-      .catch((e) => setErrorFor('connections', loadFailed('connections', e)))
-  }, [setErrorFor])
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('connections', loadFailed('connections', e))
+      })
+  }, [beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])

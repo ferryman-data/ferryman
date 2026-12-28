@@ -30,6 +30,32 @@ describe('DateField', () => {
     expect(box().value).toBe('2026-12-03')
   })
 
+  it('keeps a year as it is typed, and hands the day on once it is whole', () => {
+    const given = vi.fn()
+    // As the lists' address does: a day it can't read is none.
+    const Strict = () => {
+      const [value, setValue] = useState('')
+      const take = (day: string) => {
+        given(day)
+        setValue(day < '1000' ? '' : day)
+      }
+      return <DateField aria-label="From this day" value={value} onValue={take} />
+    }
+    render(<Strict />)
+    for (const typed of ['0002-12-03', '0020-12-03', '0202-12-03', '2026-12-03']) {
+      fireEvent.change(box(), { target: { value: typed } })
+      expect(box().value).toBe(typed)
+    }
+    expect(given.mock.calls).toEqual([['2026-12-03']])
+  })
+
+  it('shows the day it holds again when a year is left unfinished', () => {
+    render(<Field start="2026-12-03" />)
+    fireEvent.change(box(), { target: { value: '0002-12-03' } })
+    fireEvent.blur(box())
+    expect(box().value).toBe('2026-12-03')
+  })
+
   it('opens its calendar for a mouse only, hidden from assistive tech and the keyboard', () => {
     render(<Field start="2026-12-03" />)
     fireEvent.pointerDown(box(), { pointerType: 'touch' })

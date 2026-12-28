@@ -10,6 +10,7 @@ const draft: WizardDraft = {
   destTable: 'orders_copy',
   targetOptions: { names: 'as_source' },
   readOptions: { file_format: 'csv', csv_header: false },
+  readOptionsRead: { file_format: 'csv', csv_delimiter: ';' },
   readStrategy: 'INCREMENTAL',
   cursorColumn: 'updated_at',
   writeMode: 'MERGE',

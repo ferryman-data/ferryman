@@ -199,6 +199,7 @@ export function scheduleText(
 
 // api/schemas.py:RowCap's bounds: a whole number from 1 to the largest 32-bit integer.
 export const MAX_ROWS_PER_RUN = 2 ** 31 - 1
+export const ROW_CAP_REFUSED = `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
 
 // Pipeline.max_retries and retry_delay_seconds: their defaults (db/models/pipeline.py), the bounds of
 // api/schemas.py's MaxRetries and RetryDelay, and api/pipelines._check_retries' longest last wait.

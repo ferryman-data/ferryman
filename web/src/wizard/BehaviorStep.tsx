@@ -172,6 +172,8 @@ function RowCapField({
           aria-describedby={invalid ? `${hintId} ${errorId}` : hintId}
           aria-invalid={invalid || undefined}
           onChange={(e) => apply(e.target.value, e.target.validity.badInput)}
+          // Text the browser can't read typed into the empty box is no change to React.
+          onInput={(e) => apply(e.currentTarget.value, e.currentTarget.validity.badInput)}
           onBlur={() => setInvalid(!fits(text, unreadable))}
         />
       </label>

@@ -635,6 +635,8 @@ export interface Restart {
   run_id?: string | null
   cursor_column?: string | null
   cursor_value?: string | number | null
+  // The watermark digit for digit, as RestartPoint's.
+  cursor_text?: string | null
   completed_at?: string | null
   set_at: string
   // 'connection': set because its connection moved; it can't be canceled, the old checkpoint
@@ -1112,6 +1114,18 @@ function detailText(detail: unknown): string | undefined {
   return undefined
 }
 
+// What a failure that brought no words of its own is said to be: a proxy's error page (nginx
+// answers for an API that is down), and HTTP/2, which has no reason phrase, so `statusText` is
+// empty and the failure was shown as nothing at all.
+const STATUS_WORDS: Record<number, string> = {
+  413: 'This is larger than the server accepts',
+  502: "The API can't be reached",
+  503: 'The API is not available',
+  504: 'The API took too long to answer',
+}
+const statusWords = (res: Response) =>
+  `${STATUS_WORDS[res.status] ?? (res.statusText || 'The server gave no reason')} (HTTP ${res.status})`
+
 // Single sign-on starts with a navigation, not a request: the API answers with a redirect to
 // the provider, and comes back to `next`, a path of this app.
 export const ssoStartUrl = (next: string) => `${API_PREFIX}/auth/sso/start?next=${encodeURIComponent(next)}`
@@ -1135,7 +1149,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       /* non-JSON error body */
     }
     if (res.status === 401 && path !== '/auth/login') unauthorized?.()
-    throw new ApiError(res.status, detail ?? res.statusText)
+    throw new ApiError(res.status, detail || statusWords(res))
   }
   if (res.status === 204) return undefined as T
   return (await res.json()) as T

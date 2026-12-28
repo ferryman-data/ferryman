@@ -11,6 +11,8 @@ export type WizardDraft = {
   targetOptions: Record<string, string>
   // The read settings the user changed (a folder's file format); the rest come from the server.
   readOptions: Record<string, string | boolean | number>
+  // Those, as the server last read the columns with them: what the edits are laid over.
+  readOptionsRead: Record<string, string | boolean | number>
   readStrategy: string
   cursorColumn: string
   writeMode: string
@@ -55,6 +57,7 @@ const KINDS: Record<keyof WizardDraft, DraftKind> = {
   destTable: 'string?',
   targetOptions: 'options',
   readOptions: 'options',
+  readOptionsRead: 'options',
   readStrategy: 'string',
   cursorColumn: 'string',
   writeMode: 'string',

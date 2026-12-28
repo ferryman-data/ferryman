@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Team } from '../api/client'
 import { useCan } from '../auth/permissions'
 import { loadFailed } from '../lib/errors'
+import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
 import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
@@ -18,17 +19,20 @@ export default function AdminTeams() {
   const [teams, setTeams] = useState<Team[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(
-    () =>
-      api
-        .listTeams()
-        .then((t) => {
-          setTeams(t)
-          setError(null)
-        })
-        .catch((e) => setError(loadFailed('teams', e))),
-    [],
-  )
+  const beginRequest = useLatestRequest()
+  const load = useCallback(() => {
+    const isCurrent = beginRequest()
+    return api
+      .listTeams()
+      .then((t) => {
+        if (!isCurrent()) return
+        setTeams(t)
+        setError(null)
+      })
+      .catch((e) => {
+        if (isCurrent()) setError(loadFailed('teams', e))
+      })
+  }, [beginRequest])
   useEffect(() => {
     void load()
   }, [load])

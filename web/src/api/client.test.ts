@@ -46,6 +46,18 @@ describe('api client', () => {
     })
   })
 
+  it('has words for a failure that brings none, as over HTTP/2', async () => {
+    const failing = (status: number, json: () => Promise<unknown>) =>
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockResolvedValue({ ok: false, status, statusText: '', json } as Response),
+      )
+    failing(502, async () => JSON.parse('<html>'))
+    await expect(api.me()).rejects.toMatchObject({ message: "The API can't be reached (HTTP 502)" })
+    failing(418, async () => ({ detail: '' }))
+    await expect(api.me()).rejects.toMatchObject({ message: 'The server gave no reason (HTTP 418)' })
+  })
+
   it('turns a FastAPI validation error list into readable text', async () => {
     // M-23: detail is an array for 422s, and new Error(array) rendered "[object Object]".
     vi.stubGlobal(

@@ -51,6 +51,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - Every API call goes through `api/client.ts` under `/api`. API routes themselves stay unprefixed.
 - `request()` sends `X-Requested-With`, flattens a 422 `detail`, and reports any 401 except login's through `onUnauthorized`.
 - A fetch whose inputs can change while it is in flight is latest-wins (`lib/latest.ts:useLatestRequest`).
+- So is a list a page reads again after an action or a Refresh: the older answer never brings a deleted row back.
 - Each of a page's requests has its own error slot (`lib/errorSlots.ts:useErrorSlots`). A request's failure is shown through `components/ErrorText` (an alert, scrolled into view), never a bare `<p className="error">`.
 - A page keyed by a route param renders an inner component with `key={id}`.
 - **Lists:**
@@ -66,6 +67,8 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - The record totals (`components/RecordTotals`) before any run has succeeded are dashes, with "no successful run yet" said once: never zeros, which read as a count.
 - The audit log's Details are in words (`lib/audit.ts:detailText`: a phrase per known key, a changed field by `FIELD_WORDS`); a new detail key gets a phrase there, and one without still shows as its name and value. An event's target is the name the server kept (`targetText`; a run's is its pipeline's), never an id while it has one, linked only through `targetPage`; an id the target or a kept name already says is left out of Details (`named`).
 - Follow a run in flight with `lib/usePolling.ts`. Poll only while something on screen is active; stages and `isActive` are in `lib/runs.ts`.
+  - `refresh` returns its request's promise, and the next poll waits for it: a caller never drops it.
+- A page and each chart loaded with `lazy` stand in a boundary (`components/ErrorBoundary`: `PageBoundary`, `ChartBoundary`), so one that fails never empties the window.
 - **Sign-in page** (`auth/Login.tsx`): what it offers is the server's answer (`GET /auth/methods`), a password form alone until it arrives or if it fails. Single sign-on is a link to the API (`ssoStartUrl`, carrying this address as `next`), never a request. With passwords `limited` the link is the primary action and the form shows only to someone who asks for it. A sign-on that signed nobody in comes back with `sso_error`, whose words are `lib/sso.ts`'s, said once: the code is dropped from the address.
 - The version shown at the foot of the sidebar is `/me`'s `version`, the API's own (`ferryman.VERSION`). Never build a version into the SPA or write one in it.
 - Which pipelines use a connection is the server's `pipelines`: a list, or null when it wasn't looked up (no `pipelines:view`). Never read null as "none", and never work it out by listing pipelines.
@@ -114,6 +117,7 @@ E2E_BASE_URL=http://localhost:5180 npm run screenshots   # the guide's screensho
 - **State:**
   - Only what the user typed is state (`nameEdit`, `destNsEdit`, `destTableEdit`, `pkEdit`). Defaults are derived in render.
   - A disabled wizard button says why: `Wizard.tsx:blocker` is both the gate and the text.
+  - A number box that shows something it hasn't applied tells its form (`lib/invalidFields.ts`), whose save waits and names the box. Text the browser can't read reaches React only through `onInput` when the box was empty.
   - So does every disabled submit, on a line under the buttons (`.wizard-why` on a page, `ConfirmDialog`'s `why` in a dialog), which the button references by `aria-describedby`. Never beside the buttons, and never a reason a line above already gives (`lib/password.ts:newPasswordProblem`).
 - **Key and cursor:**
   - The source's own primary key is preselected and locked (`sourceKey`).

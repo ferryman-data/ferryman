@@ -12,6 +12,7 @@ import KeysMadeBy from '../components/KeysMadeBy'
 import Tooltip, { FullText } from '../components/Tooltip'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
+import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
 import { PASSWORD_RULE, newPasswordProblem, newPasswordReady, passwordMismatch } from '../lib/password'
 import EmptyRow from '../components/EmptyRow'
@@ -48,15 +49,20 @@ export default function AdminUsers() {
   const [roleChange, setRoleChange] = useState<{ user: UserRow; to: string } | null>(null)
   const [roleError, setRoleError] = useState<string | null>(null)
 
+  const beginRequest = useLatestRequest()
   const load = useCallback(() => {
+    const isCurrent = beginRequest()
     return api
       .listUsers()
       .then((u) => {
+        if (!isCurrent()) return
         setUsers(u)
         setErrorFor('users', null)
       })
-      .catch((e) => setErrorFor('users', loadFailed('users', e)))
-  }, [setErrorFor])
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('users', loadFailed('users', e))
+      })
+  }, [beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])

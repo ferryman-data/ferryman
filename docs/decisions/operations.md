@@ -311,3 +311,13 @@ The reproduction was `DATAROUTE_WORKER_HEARTBEAT_SECONDS=9999 DATAROUTE_SECRET_K
 - **Where it came from:** the whole-project review of 2026-12-24 (its items 32 and 44).
 - **Migrations** hand `FERRYMAN_DB_URL` to Alembic's configuration, which reads `%` as its own. A password with a character that a URL encodes (`%40`) stopped them, and the error printed the URL. `alembic/env.py` doubles the sign.
 - **`ferryman apply --prune`** of a directory with no documents planned to delete every pipeline and connection. It is refused, with or without `--yes`: an empty directory is a wrong path or a failed checkout far more often than a wish. Someone who does want an empty deployment deletes in the app.
+
+
+## The web image takes large bodies and waits for slow answers (2026-12-28)
+
+From the review of the whole code base (2026-12-24).
+
+- **`client_max_body_size 32m`.** nginx's default is 1 MB, and the API takes a job of 50 steps with up to 100,000 characters of SQL each: a large one was refused with nginx's own 413 page, which the SPA had no words for. The API counts characters and nginx bytes: 5 million characters are up to 20 MB of UTF-8, and JSON writes a line break or a quotation mark as two.
+- **`proxy_read_timeout 300s`.** The default of 60 seconds ended a request that waits on a database of yours (a delete that drops a table, a connection check) with a 504 while the API was still working on it.
+- **The sign-on callback's error log is `emerg`.** Its access log was already off, but a request nginx failed to pass on was written to the error log whole, the provider's one-time code in it.
+- `web/check-image.sh` checks all three against the built image.

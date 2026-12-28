@@ -46,3 +46,17 @@ it('gives what the browser could not read as not a number, never as nothing', ()
   rerender(<ReadOptionFields schema={schema} values={{ page_size: Number.NaN }} onChange={onChange} />)
   expect(field).toBeInvalid()
 })
+
+it('hears what the browser could not read typed into an empty box, and its clearing', () => {
+  // The value is '' before and after, which React takes for no change at all.
+  const onChange = vi.fn()
+  const { rerender } = render(<ReadOptionFields schema={schema} values={{}} onChange={onChange} />)
+  const field = screen.getByRole('spinbutton', { name: 'Documents per request' }) as HTMLInputElement
+  Object.defineProperty(field, 'validity', { value: { badInput: true }, configurable: true })
+  fireEvent.input(field)
+  expect(onChange).toHaveBeenLastCalledWith('page_size', Number.NaN)
+  rerender(<ReadOptionFields schema={schema} values={{ page_size: Number.NaN }} onChange={onChange} />)
+  Object.defineProperty(field, 'validity', { value: { badInput: false }, configurable: true })
+  fireEvent.input(field)
+  expect(onChange).toHaveBeenLastCalledWith('page_size', '')
+})

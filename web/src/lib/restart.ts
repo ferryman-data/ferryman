@@ -15,7 +15,7 @@ export function restartText(restart: Restart, readStrategy: string): string {
       ? `The next run starts from the beginning${why}: it snapshots the table again, then streams changes.`
       : `The next run starts from the beginning${why}: it reads the whole table.`
   const when = restart.completed_at ? ` (the run of ${shortWhen(restart.completed_at)})` : ''
-  return `The next run reads past ${restart.cursor_column} ${restart.cursor_value}${when}.`
+  return `The next run reads past ${restart.cursor_column} ${watermarkLabel(String(restart.cursor_text ?? restart.cursor_value ?? ''))}${when}.`
 }
 
 // A watermark in the Restart dialog's list: as stored. Only text the page can't show as it is

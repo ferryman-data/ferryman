@@ -188,6 +188,7 @@ describe('RestartNotice', () => {
       run_id: 'r1',
       cursor_column: 'updated_at',
       cursor_value: '2026-10-18T10:00:00+00:00',
+      cursor_text: '2026-10-18T10:00:00+00:00',
       completed_at: '2026-10-18T10:01:00Z',
       set_at: '2026-10-24T10:00:00Z',
     },

@@ -59,7 +59,7 @@ export default function Login() {
     <div className="login">
       <div className="login-slab">
         <LoginArt tagline={TAGLINE} />
-        <form className="login-card" onSubmit={submit}>
+        <form className="login-card" noValidate onSubmit={submit}>
           <h1 className="login-logo">
             <BrandLogo />
             <span className="visually-hidden">Ferryman</span>

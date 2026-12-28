@@ -44,10 +44,14 @@ import {
   statusLabel,
 } from '../lib/runs'
 import { nextRunText, retryText, scheduleText } from '../lib/schedule'
+import { useNow } from '../lib/useNow'
 import { usePolling } from '../lib/usePolling'
 import TableScroll from '../components/TableScroll'
 
 // Keyed on the id, so moving between jobs never shows the previous one's runs.
+// How often "in 3 minutes" is worked out again, as on a pipeline's page.
+const CLOCK_MS = 15000
+
 export default function JobDetail() {
   const { id } = useParams<{ id: string }>()
   return <JobPage key={id} id={id} />
@@ -114,9 +118,13 @@ function JobPage({ id }: { id: string | undefined }) {
   }, [loadRuns])
 
   const refresh = () => Promise.all([loadJob(), loadRuns()])
+  const now = useNow(CLOCK_MS)
+  const due = job?.next_run_at != null && new Date(job.next_run_at).getTime() <= now.getTime()
+  // A run that is due is looked for too, as on a pipeline's page: the scheduler starts it on its
+  // next tick.
   usePolling(
-    () => void refresh(),
-    (runs ?? []).some(jobRunActive) || Boolean(job?.last_run && jobRunActive(job.last_run)),
+    refresh,
+    (runs ?? []).some(jobRunActive) || Boolean(job?.last_run && jobRunActive(job.last_run)) || due,
   )
 
   if (!job)
@@ -199,7 +207,7 @@ function JobPage({ id }: { id: string | undefined }) {
         </Notice>
       )}
 
-      <JobFigures job={job} />
+      <JobFigures job={job} now={now} />
 
       <div className="card job-card">
         {job.description && <p className="muted">{job.description}</p>}
@@ -314,7 +322,7 @@ function JobPage({ id }: { id: string | undefined }) {
 
 // What the job's page says before its lists: how its last run went and when the next one is, how
 // long a run usually takes, and how its latest runs ended, all from the server's answer.
-function JobFigures({ job }: { job: Job }) {
+function JobFigures({ job, now }: { job: Job; now: Date }) {
   const last = job.last_run
   const recent = job.recent_runs ?? []
   const usual = usualDuration(recent)
@@ -339,7 +347,7 @@ function JobFigures({ job }: { job: Job }) {
         <Figure name="Schedule">{scheduleText(job.schedule_type, job.schedule_config, true)}</Figure>
         <Figure name="Next run" note={job.next_run_at ? exactWhen(job.next_run_at) : undefined}>
           {job.next_run_at
-            ? nextRunText({ at: job.next_run_at, attempt: 1, kind: 'scheduled' }, new Date())
+            ? nextRunText({ at: job.next_run_at, attempt: 1, kind: 'scheduled' }, now)
             : job.held_by && job.status === 'ACTIVE' && job.schedule_type !== 'MANUAL'
               ? `When ${job.held_by.connection_name} is ${job.held_by.state === 'DISABLED' ? 'enabled' : 'resumed'}`
               : last && jobRunActive(last)

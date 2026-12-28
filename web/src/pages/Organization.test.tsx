@@ -82,6 +82,20 @@ describe('Organization page', () => {
     expect(await screen.findByText('Organization renamed to Acme Data')).toBeInTheDocument()
   })
 
+  it('does not call a saved name refused when it could not be read back', async () => {
+    signInAs('ADMIN', { tenant_name: 'default' })
+    const reload = vi.fn().mockRejectedValue(new Error('Failed to fetch'))
+    vi.spyOn(auth, 'useAuth').mockReturnValue({ ...auth.useAuth(), reload })
+    vi.spyOn(api, 'renameOrganization').mockResolvedValue({ id: 't1', name: 'Acme Data' })
+    renderPage()
+    const field = screen.getByRole('textbox', { name: 'Name' })
+    fireEvent.change(field, { target: { value: 'Acme Data' } })
+    fireEvent.submit(field.closest('form')!)
+    expect(await screen.findByText('Organization renamed to Acme Data')).toBeInTheDocument()
+    expect(await screen.findByText(/Could not read the new name back/)).toBeInTheDocument()
+    expect(screen.queryByText('Failed to fetch')).toBeNull()
+  })
+
   it('will not save a blank name', () => {
     signInAs('ADMIN', { tenant_name: 'default' })
     renderPage()

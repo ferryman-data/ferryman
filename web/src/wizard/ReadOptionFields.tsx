@@ -117,6 +117,12 @@ export default function ReadOptionFields({ schema, values, onChange }: Props) {
                     validity.badInput ? Number.NaN : integerFits(prop, value) ? Number(value) : value,
                   )
                 }}
+                // Typed into an empty box, or cleared from one, what the browser can't read is no change
+                // to React: the value was '' and still is.
+                onInput={(e) => {
+                  const { value, validity } = e.currentTarget
+                  if (value === '' && validity.badInput !== unread) onChange(key, unread ? '' : Number.NaN)
+                }}
               />
               {help}
             </div>

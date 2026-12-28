@@ -116,3 +116,8 @@ export function useBehaviorCorrection(a: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supportedRead, readStrategy, noIncremental, noCdc, unverifiedKey])
 }
+
+// Why the steps drawn from the catalog's options can't go on without them; `failed` is the load's
+// own error, which the page shows above.
+export const optionsMissing = (failed: string | null | undefined): string =>
+  failed ? 'The choices for this step could not be loaded: reload the page.' : 'Loading the choices…'

@@ -17,6 +17,7 @@ import {
 } from '../lib/apiKeys'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
+import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
 import { groupPermissions } from '../lib/roles'
 import { relativeTime, shortWhen } from '../lib/runs'
@@ -37,6 +38,7 @@ export default function ApiKeys() {
   const [created, setCreated] = useState<ApiKeyCreated | null>(null)
   const [pendingRevoke, setPendingRevoke] = useState<ApiKey | null>(null)
   const [revokeError, setRevokeError] = useState<string | null>(null)
+  const [dropped, setDropped] = useState(0)
   const [rotating, setRotating] = useState<ApiKey | null>(null)
   const [rotateDays, setRotateDays] = useState(DEFAULT_EXPIRY_DAYS)
   const [rotateError, setRotateError] = useState<string | null>(null)
@@ -52,15 +54,20 @@ export default function ApiKeys() {
   const createdBy = params.get('created_by') ?? ''
   const setCreatedBy = (id: string) => setParams(id ? { created_by: id } : {}, { replace: true })
 
+  const beginRequest = useLatestRequest()
   const load = useCallback(() => {
+    const isCurrent = beginRequest()
     return api
       .listApiKeys()
       .then((k) => {
+        if (!isCurrent()) return
         setKeys(k)
         setErrorFor('keys', null)
       })
-      .catch((e) => setErrorFor('keys', loadFailed('API keys', e)))
-  }, [setErrorFor])
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('keys', loadFailed('API keys', e))
+      })
+  }, [beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])
@@ -119,6 +126,7 @@ export default function ApiKeys() {
     try {
       const rotated = await api.rotateApiKey(key.id, { expires_in_days: rotateDays })
       setRotating(null)
+      setDropped(key.connection_ids.filter((c) => !rotated.connection_ids.includes(c)).length)
       setCreated(rotated)
       load()
     } catch (e) {
@@ -131,7 +139,7 @@ export default function ApiKeys() {
   const creators = [
     ...new Map((keys ?? []).filter((k) => k.created_by_id).map((k) => [k.created_by_id!, k.created_by])),
   ]
-  const shown = createdBy ? (keys ?? []).filter((k) => k.created_by_id === createdBy) : keys
+  const shown = keys && createdBy ? keys.filter((k) => k.created_by_id === createdBy) : keys
   const status = listStatus(shown, error)
 
   return (
@@ -316,7 +324,7 @@ export default function ApiKeys() {
           <KeyDetails apiKey={viewing} catalog={catalog} catalogError={catalogError} />
         </ConfirmDialog>
       )}
-      {created && <NewKeyDialog created={created} onDone={() => setCreated(null)} />}
+      {created && <NewKeyDialog created={created} dropped={dropped} onDone={() => setCreated(null)} />}
       {limiting && (
         <ConfirmDialog
           title="Allowed addresses"
@@ -354,6 +362,8 @@ export default function ApiKeys() {
             <>
               <strong>{rotating.name}</strong> keeps its name and permissions and gets a new secret. The
               current secret stops working at once: update everything that uses it.
+              {rotating.connection_ids.length > 0 &&
+                " A restricted connection you can't use is taken off its list."}
             </>
           }
           confirmLabel="Rotate key"

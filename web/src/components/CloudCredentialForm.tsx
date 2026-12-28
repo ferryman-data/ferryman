@@ -162,6 +162,8 @@ export default function CloudCredentialForm({ existing, onDone }: Props) {
                   onChange={() => {
                     setProvider(p)
                     setSettings({})
+                    // One cloud's secret is never the other's, and the box shows only dots.
+                    setSecret('')
                   }}
                 />
                 <span>

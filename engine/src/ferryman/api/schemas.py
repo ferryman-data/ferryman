@@ -13,6 +13,7 @@ from pydantic import (
     StrictStr,
     StringConstraints,
     TypeAdapter,
+    computed_field,
     model_validator,
 )
 
@@ -520,6 +521,12 @@ class RestartOut(BaseModel):
     because: Literal["connection", "table"] | None = None
 
     model_config = {"populate_by_name": True}
+
+    # Digit for digit, as RestartPointOut's.
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def cursor_text(self) -> str | None:
+        return None if self.cursor_value is None else str(self.cursor_value)
 
 
 class RestartRequest(BaseModel):

@@ -434,6 +434,21 @@ describe("A job's page", () => {
     expect(row).toHaveTextContent('a retry, from step 2')
   })
 
+  it('looks for the run that is due, without a reload', async () => {
+    const read = vi.spyOn(api, 'getJob').mockResolvedValue(job({ next_run_at: '2026-08-08T10:00:00Z' }))
+    vi.spyOn(api, 'listJobRuns').mockResolvedValue({ items: [jobRun()], total: 1 })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      wrap(<JobDetail />)
+      await screen.findByText('every 1h')
+      const before = read.mock.calls.length
+      await act(async () => vi.advanceTimersByTime(3000))
+      expect(read.mock.calls.length).toBeGreaterThan(before)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('draws its steps as the groups they run in', async () => {
     const steps = job().steps
     stub({ steps: [steps[0], { ...steps[1], with_previous: true }, { ...steps[1], name: 'publish' }] })

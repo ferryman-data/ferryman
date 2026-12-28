@@ -1,14 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useCan, useCanOn } from '../auth/permissions'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -62,6 +52,7 @@ import { lineageNames } from '../lib/lineage'
 import ErrorText from '../components/ErrorText'
 import { describeTargetOptions } from '../lib/targetOptions'
 import { BASELINE_RUNS, MIN_SECONDS, rated, slowdown, slowdownText, withRated } from '../lib/throughput'
+import { ChartBoundary } from '../components/ErrorBoundary'
 import Notice from '../components/Notice'
 import Segmented from '../components/Segmented'
 
@@ -155,9 +146,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
 
   // Latest wins for each: polling overlaps with the reloads an action triggers.
   const loadPipeline = useCallback(() => {
-    if (!id) return
+    if (!id) return Promise.resolve()
     const pipelineCurrent = beginPipelineRequest()
-    api
+    const read = api
       .getPipeline(id)
       .then((p) => {
         if (!pipelineCurrent()) return
@@ -168,7 +159,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
         if (pipelineCurrent()) setErrorFor('pipeline', loadFailed('this pipeline', e))
       })
     const healthCurrent = beginHealthRequest()
-    api
+    const health = api
       .pipelineRuns(id, { limit: HEALTH_WINDOW })
       .then((p) => {
         if (!healthCurrent()) return
@@ -178,9 +169,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => {
         if (healthCurrent()) setErrorFor('health', loadFailed('recent runs', e))
       })
-    void loadCharts()
+    const charts = loadCharts()
     const statsCurrent = beginStatsRequest()
-    api
+    const totals = api
       .pipelineStats(id)
       .then((s) => {
         if (!statsCurrent()) return
@@ -190,6 +181,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
       .catch((e) => {
         if (statsCurrent()) setErrorFor('stats', loadFailed('the totals', e))
       })
+    return Promise.all([read, health, charts, totals])
   }, [id, beginPipelineRequest, beginHealthRequest, beginStatsRequest, loadCharts, setErrorFor])
 
   const loadRuns = useCallback(() => {
@@ -223,7 +215,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
   }, [id, page, pageSize, status, from, to, oneRun, asking, beginRequest, setErrorFor])
 
   // Separate effects: paging or filtering refetches only the runs.
-  useEffect(loadPipeline, [loadPipeline])
+  useEffect(() => {
+    void loadPipeline()
+  }, [loadPipeline])
   useEffect(() => {
     void loadRuns()
   }, [loadRuns])
@@ -323,10 +317,7 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
     }
   }
 
-  const refresh = () => {
-    loadPipeline()
-    loadRuns()
-  }
+  const refresh = () => Promise.all([loadPipeline(), loadRuns()])
 
   const now = useNow(CLOCK_MS)
   const nextRun = pipeline?.next_run ?? null
@@ -785,9 +776,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           {chartRuns === null ? (
             !errors.charts && <ChartsSkeleton />
           ) : chartRuns.length > 0 ? (
-            <Suspense fallback={<ChartsSkeleton />}>
+            <ChartBoundary loading={<ChartsSkeleton />}>
               <RunCharts runs={chartRuns} history={history ?? chartRuns} />
-            </Suspense>
+            </ChartBoundary>
           ) : (
             <p className="list-help">No successful run yet: the charts draw successful runs only.</p>
           )}

@@ -12,6 +12,7 @@ import { givenOut, storeAccessText, storeSignIn } from '../lib/secretStores'
 import FieldHelp from '../components/FieldHelp'
 import { loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
+import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
 import { useToast } from '../toast/ToastContext'
 import EmptyRow from '../components/EmptyRow'
@@ -62,9 +63,14 @@ function OrganizationName() {
     setError(null)
     try {
       const out = await api.renameOrganization(name.trim())
-      await reload()
-      setNameEdit(null)
       toast.success(`Organization renamed to ${out.name}`)
+      // The name is saved by now: a read that fails is not a rename that did.
+      try {
+        await reload()
+        setNameEdit(null)
+      } catch {
+        toast.error('Could not read the new name back. Reload the page to see it.')
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not rename the organization')
     } finally {
@@ -124,15 +130,20 @@ function CloudCredentials() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
+  const beginRequest = useLatestRequest()
   const load = useCallback(() => {
+    const isCurrent = beginRequest()
     return api
       .listCloudCredentials()
       .then((c) => {
+        if (!isCurrent()) return
         setCredentials(c)
         setErrorFor('credentials', null)
       })
-      .catch((e) => setErrorFor('credentials', loadFailed('the cloud credentials', e)))
-  }, [setErrorFor])
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('credentials', loadFailed('the cloud credentials', e))
+      })
+  }, [beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])
@@ -320,15 +331,20 @@ function SecretStores() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
 
+  const beginRequest = useLatestRequest()
   const load = useCallback(() => {
+    const isCurrent = beginRequest()
     return api
       .listSecretStores()
       .then((s) => {
+        if (!isCurrent()) return
         setStores(s)
         setErrorFor('stores', null)
       })
-      .catch((e) => setErrorFor('stores', loadFailed('the secret stores', e)))
-  }, [setErrorFor])
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('stores', loadFailed('the secret stores', e))
+      })
+  }, [beginRequest, setErrorFor])
   useEffect(() => {
     void load()
   }, [load])

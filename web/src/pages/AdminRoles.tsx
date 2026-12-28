@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { api, type Role } from '../api/client'
 import { useCan } from '../auth/permissions'
 import { loadFailed } from '../lib/errors'
+import { useLatestRequest } from '../lib/latest'
 import { listStatus } from '../lib/listState'
 import ErrorText from '../components/ErrorText'
 import { SkeletonRows } from '../components/Skeleton'
@@ -17,17 +18,20 @@ export default function AdminRoles() {
   const [roles, setRoles] = useState<Role[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const load = useCallback(
-    () =>
-      api
-        .listRoles()
-        .then((r) => {
-          setRoles(r)
-          setError(null)
-        })
-        .catch((e) => setError(loadFailed('roles', e))),
-    [],
-  )
+  const beginRequest = useLatestRequest()
+  const load = useCallback(() => {
+    const isCurrent = beginRequest()
+    return api
+      .listRoles()
+      .then((r) => {
+        if (!isCurrent()) return
+        setRoles(r)
+        setError(null)
+      })
+      .catch((e) => {
+        if (isCurrent()) setError(loadFailed('roles', e))
+      })
+  }, [beginRequest])
   useEffect(() => {
     void load()
   }, [load])

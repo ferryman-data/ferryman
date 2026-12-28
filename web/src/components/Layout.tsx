@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { PageBoundary } from './ErrorBoundary'
 import { useAuth } from '../auth/AuthContext'
 import { meetsNeed, type PermissionNeed } from '../auth/permissions'
 import { useBackground, type Background } from '../background'
@@ -512,7 +513,9 @@ export default function Layout() {
         {/* Keyed by the path, so each page fades in as it arrives (index.css, .page-enter). A
             change of search parameters (a filter, a wizard step) is the same page and doesn't. */}
         <div key={pathname} className="page-enter">
-          <Outlet />
+          <PageBoundary>
+            <Outlet />
+          </PageBoundary>
         </div>
       </main>
       {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}

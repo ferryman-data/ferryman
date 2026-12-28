@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { signInAs } from '../test/signIn'
 import { MemoryRouter } from 'react-router-dom'
@@ -275,6 +275,23 @@ describe('Connections page', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(del).toHaveBeenCalledWith('c1'))
+  })
+
+  it('keeps a deleted connection gone when an older list answers last', async () => {
+    let answerFirst: (c: Connection[]) => void = () => {}
+    vi.spyOn(api, 'listConnections')
+      .mockResolvedValueOnce([pg, azure])
+      .mockReturnValueOnce(new Promise((r) => (answerFirst = r)))
+      .mockResolvedValue([azure])
+    vi.spyOn(api, 'deleteConnection').mockResolvedValue(undefined)
+    renderPage()
+    await screen.findByText('localhost')
+    fireEvent.click(screen.getByRole('button', { name: /^Refresh/ }))
+    fireEvent.click(screen.getByLabelText('Delete localhost'))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByLabelText('Delete localhost')).toBeNull())
+    await act(async () => answerFirst([pg, azure]))
+    expect(screen.queryByLabelText('Delete localhost')).toBeNull()
   })
 
   it('sends one delete however often confirm is clicked', async () => {
