@@ -619,6 +619,18 @@ def test_a_watermark_read_without_an_index_on_the_cursor_is_one_query(mssql_conf
             False,
         ),
         (["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)"], False),
+        # Read backwards, an index in the one direction throughout has the order; a mixed one doesn't.
+        (
+            ["CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)", "CREATE INDEX ix_v ON dbo.ix (v DESC)"],
+            False,
+        ),
+        (
+            [
+                "CREATE TABLE dbo.ix (id int NOT NULL PRIMARY KEY, v int)",
+                "CREATE INDEX ix_v ON dbo.ix (v DESC, id DESC)",
+            ],
+            True,
+        ),
     ],
 )
 def test_an_index_orders_by_cursor_then_key(mssql_config, ddl, ordered):
@@ -659,6 +671,12 @@ def test_an_index_orders_by_cursor_then_key(mssql_config, ddl, ordered):
             ],
             "2026-01-01T00:00:00.003000",
         ),
+        # A datetime's .0066667 arrives as .007, which as a datetime2 is past the row it came from.
+        (
+            "v datetime",
+            ["'2026-01-01T00:00:00.003'", "'2026-01-01T00:00:00.007'", "NULL", "'2026-01-01T00:00:00.010'"],
+            "2026-01-01T00:00:00.007000",
+        ),
     ],
 )
 @pytest.mark.parametrize("inclusive", [True, False])
@@ -675,7 +693,7 @@ def test_a_watermark_read_is_paged_on_cursor_then_key(mssql_config, mocker, curs
         id_
         for (id_,) in _mssql_query(
             mssql_config,
-            f"SELECT id FROM dbo.paged WHERE v {'>=' if inclusive else '>'} ? OR v IS NULL",
+            f"SELECT id FROM dbo.paged WHERE v {'>=' if inclusive else '>'} CAST(? AS {cursor_ddl[2:]}) OR v IS NULL",
             _cursor_param(watermark, cursor_ddl.split()[1].split("(")[0]),
         )
     )
@@ -1775,3 +1793,61 @@ def test_a_capped_runs_position_its_key_column_cant_take_names_no_value(mssql_co
     finally:
         src.close()
     assert value not in "".join(traceback.format_exception(failed.value))
+
+
+def test_a_schema_named_like_a_role_is_offered_and_a_roles_own_is_not(mssql_config):
+    _mssql_exec(mssql_config, "IF SCHEMA_ID('db_sales') IS NULL EXEC('CREATE SCHEMA db_sales')")
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        namespaces = src.list_namespaces()
+    finally:
+        src.close()
+    assert {"dbo", "db_sales"} <= set(namespaces)
+    assert not {"db_owner", "db_datareader", "sys", "guest", "INFORMATION_SCHEMA"} & set(namespaces)
+
+
+def test_a_hidden_column_is_read_with_its_values(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "IF OBJECT_ID('dbo.temporal') IS NOT NULL ALTER TABLE dbo.temporal SET (SYSTEM_VERSIONING = OFF)",
+        "DROP TABLE IF EXISTS dbo.temporal",
+        "DROP TABLE IF EXISTS dbo.temporal_history",
+        "CREATE TABLE dbo.temporal (id int NOT NULL PRIMARY KEY, "
+        "since datetime2 GENERATED ALWAYS AS ROW START HIDDEN NOT NULL, "
+        "until datetime2 GENERATED ALWAYS AS ROW END HIDDEN NOT NULL, "
+        "PERIOD FOR SYSTEM_TIME (since, until)) "
+        "WITH (SYSTEM_VERSIONING = ON (HISTORY_TABLE = dbo.temporal_history))",
+        "INSERT INTO dbo.temporal (id) VALUES (1), (2)",
+    )
+    for page_size in (1, 1000):
+        rows = _extract_paged(mssql_config, "temporal", page_size)
+        assert [set(r) for r in rows] == [{"id", "since", "until"}] * 2
+        assert all(r["since"] is not None and r["until"] is not None for r in rows)
+
+
+def test_a_graph_table_is_read_without_its_internal_columns(mssql_config):
+    _mssql_exec(
+        mssql_config,
+        "DROP TABLE IF EXISTS dbo.likes",
+        "DROP TABLE IF EXISTS dbo.person",
+        "CREATE TABLE dbo.person (id int NOT NULL PRIMARY KEY) AS NODE",
+        "CREATE TABLE dbo.likes (weight int) AS EDGE",
+        "INSERT INTO dbo.person (id) VALUES (1), (2)",
+        "INSERT INTO dbo.likes ($from_id, $to_id, weight) SELECT a.$node_id, b.$node_id, 5 "
+        "FROM dbo.person a JOIN dbo.person b ON a.id = 1 AND b.id = 2",
+    )
+    src = AzureSqlSource()
+    src.connect(mssql_config)
+    try:
+        for stream, count, prefixes in (
+            ("person", 2, ["$node_id_", "id"]),
+            ("likes", 1, ["$edge_id_", "$from_id_", "$to_id_", "weight"]),
+        ):
+            columns = list(src.discover(stream).columns)
+            assert all(c.startswith(p) for c, p in zip(columns, prefixes, strict=True)), columns
+            rows = [r.data for r in src.extract(stream, read_of(None))]
+            assert len(rows) == count
+            assert all(set(r) == set(columns) and None not in r.values() for r in rows)
+    finally:
+        src.close()
