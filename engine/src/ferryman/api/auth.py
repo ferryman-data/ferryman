@@ -26,7 +26,11 @@ def authenticate(
             detail="Too many failed sign-in attempts. Try again later.",
             headers={"Retry-After": str(retry_after)},
         )
-    user = db.scalar(select(User).where(User.email == payload.email))
+    try:
+        user = db.scalar(select(User).where(User.email == payload.email))
+    except Exception:
+        throttle.give_back(key)
+        raise
     # Password sign-in kept for a few accounts only (password_sign_in_emails): anyone else is
     # answered as an unknown email is, at the same cost, so the answer names no kept account.
     if password_emails is not None and payload.email not in password_emails:

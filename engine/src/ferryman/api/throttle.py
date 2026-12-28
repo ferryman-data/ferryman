@@ -69,6 +69,14 @@ class LoginThrottle:
         with self._lock:
             self._failures.pop(key, None)
 
+    def give_back(self, key: tuple) -> None:
+        # The attempt just taken was never checked (the database didn't answer): it was no wrong
+        # password, and an outage would otherwise lock out everyone who tried to sign in during it.
+        with self._lock:
+            entries = self._failures.get(key)
+            if entries:
+                entries.pop()
+
 
 class KeyRateLimit:
     # Requests per API key in a sliding minute. In-process like LoginThrottle: each API replica
