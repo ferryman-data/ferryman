@@ -1576,9 +1576,54 @@ def test_moving_a_cdc_source_drops_its_slot_on_the_old_server(client, user, mock
 
     assert (r.status_code, r.json()["warnings"]) == (200, []), r.text
     assert {(p["name"], p["drops_slot"]) for p in r.json()["restarted"]} == {("cdc", True), ("other-cdc", True)}
-    assert connected.call_args.args[0]["host"] == "h"
+    # With its own password, whose secret the save deleted.
+    assert {k: connected.call_args.args[0][k] for k in ("host", "password")} == {"host": "h", "password": "s3cret"}
     (dropped,) = cleanup.call_args.args
     assert dropped == sorted([uuid.UUID(cdc["id"]).hex, uuid.UUID(other["id"]).hex])
+
+
+def test_a_move_reads_a_secret_store_only_once_it_is_saved(client, user, api_engine, mocker):
+    # The vault answers when it likes, and the change held its connection and pipelines meanwhile.
+    from sqlalchemy import event
+
+    from ferryman import secret_stores
+    from ferryman.connectors.sources.postgres import PostgresSource
+
+    connected = mocker.patch.object(PostgresSource, "connect")
+    mocker.patch.object(PostgresSource, "drop_slots", return_value={})
+    mocker.patch.object(PostgresSource, "close")
+    login(client, user)
+    store = client.post(
+        "/secret-stores",
+        json={
+            "name": "Vault",
+            "type": "azure_key_vault",
+            "settings": {"vault": "prod-vault"},
+            "sign_in": "host",
+            "allowed_names": ["db-*"],
+        },
+    ).json()
+    named = secret_stores.ref(uuid.UUID(store["id"]), "db-password")
+    src = client.post("/connections", json={**_PG, "config": {**_PG["config"], "password": named}}).json()
+    wh = client.post("/connections", json=_WH).json()
+    _pipeline_on(client, src["id"], wh["id"], "cdc", strategy="CDC")
+
+    commits, read_after = [], []
+    event.listen(api_engine, "commit", commits.append)
+
+    def read(self, store_id, name):
+        read_after.append(len(commits))
+        return "from-the-vault"
+
+    mocker.patch.object(secret_stores.Reader, "read", read)
+    r = client.patch(
+        f"/connections/{src['id']}",
+        json={"name": src["name"], "config": {**src["config"], "password": named, "host": "new-host"}},
+    )
+    assert (r.status_code, r.json()["warnings"]) == (200, []), r.text
+    assert read_after == [1]
+    old = connected.call_args.args[0]
+    assert (old["host"], old["password"]) == ("h", "from-the-vault")
 
 
 def test_a_slot_the_old_server_would_not_drop_is_a_warning(client, user, mocker):
