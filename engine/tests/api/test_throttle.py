@@ -143,3 +143,18 @@ def test_keys_are_counted_apart_and_zero_means_no_limit():
 )
 def test_an_ipv6_caller_is_counted_by_network(host, counted):
     assert caller_network(host) == counted
+
+
+def test_giving_back_takes_only_the_attempt_it_is_told():
+    clock = _Clock()
+    t = LoginThrottle(max_failures=2, window_seconds=60, clock=clock)
+    key, slow, guess = ("10.0.0.1", "a@example.com"), object(), object()
+    t.take(key, slow)
+    t.reset(key)
+    # Counted after the reset: the slow one's failure is not this guess's.
+    t.take(key, guess)
+    t.give_back(key, slow)
+    t.take(key)
+    assert t.take(key) is not None
+    t.give_back(key, guess)
+    assert t.take(key) is None

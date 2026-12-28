@@ -41,21 +41,22 @@ class LoginThrottle:
 
     def _recent(self, key: tuple, now: float) -> deque:
         entries = self._failures.get(key, deque())
-        while entries and entries[0] <= now - self._window:
+        while entries and entries[0][0] <= now - self._window:
             entries.popleft()
         return entries
 
-    def take(self, key: tuple) -> int | None:
+    def take(self, key: tuple, attempt: object = None) -> int | None:
         # Counts the attempt and returns None, or refuses it and returns the seconds to wait.
         # Counted before the password is checked, under the lock: checked first and counted
         # after, every guess sent at once passed the check before any of them was counted.
-        # reset() takes a successful one back.
+        # reset() takes a successful one back, and give_back() the one it is told, by the
+        # `attempt` it was counted with.
         with self._lock:
             now = self._clock()
             entries = self._recent(key, now)
             if len(entries) >= self._max:
-                return max(1, math.ceil(entries[0] + self._window - now))
-            entries.append(now)
+                return max(1, math.ceil(entries[0][0] + self._window - now))
+            entries.append((now, attempt))
             self._failures.pop(key, None)
             self._failures[key] = entries
             if len(self._failures) > _MAX_KEYS:
@@ -69,13 +70,16 @@ class LoginThrottle:
         with self._lock:
             self._failures.pop(key, None)
 
-    def give_back(self, key: tuple) -> None:
-        # The attempt just taken was never checked (the database didn't answer): it was no wrong
-        # password, and an outage would otherwise lock out everyone who tried to sign in during it.
+    def give_back(self, key: tuple, attempt: object) -> None:
+        # This attempt was never checked (the database didn't answer): it was no wrong password,
+        # and an outage would otherwise lock out everyone who tried to sign in during it. Only
+        # this one, which may be gone already: another counted meanwhile is someone's guess.
         with self._lock:
-            entries = self._failures.get(key)
-            if entries:
-                entries.pop()
+            entries = self._failures.get(key, deque())
+            for entry in entries:
+                if entry[1] is attempt:
+                    entries.remove(entry)
+                    return
 
 
 class KeyRateLimit:
