@@ -220,7 +220,9 @@ def _text(value) -> str | None:
     if isinstance(value, (bytes, bytearray, memoryview)):
         return bytes(value).hex()
     if isinstance(value, (list, dict)):
-        return json.dumps(value, default=str)
+        return json.dumps(
+            value, default=lambda v: _text(v) if isinstance(v, (bytes, bytearray, memoryview)) else str(v)
+        )
     return str(value)
 
 
@@ -682,7 +684,7 @@ class SnowflakeDestination(WarehouseDestination):
             raise PipelineConfigError("The account isn't a Snowflake account identifier (orgname-accountname)")
         # Not pinned to the checked address, as SQL Server: the connector makes its own TLS
         # connections to the account's host by name.
-        check_endpoint(f"{account.lower()}.snowflakecomputing.com", 443, destination=True)
+        check_endpoint(f"{account.lower()}.snowflakecomputing.com", 443, destination=True, https=True)
         self._schema = config.get("schema") or self.default_namespace
         key = _private_key(config["private_key"], config.get("private_key_passphrase"))
         try:

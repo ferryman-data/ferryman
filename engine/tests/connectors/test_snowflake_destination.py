@@ -240,7 +240,7 @@ def test_connect_checks_the_accounts_host_before_signing_in(mocker):
     check = mocker.patch.object(snowflake, "check_endpoint", side_effect=PipelineConfigError("not a server's address"))
     with pytest.raises(PipelineConfigError, match="not a server's address"):
         SnowflakeDestination().connect({"account": "MyOrg-MyAccount", "private_key": "x", "user": "u"})
-    check.assert_called_once_with("myorg-myaccount.snowflakecomputing.com", 443, destination=True)
+    check.assert_called_once_with("myorg-myaccount.snowflakecomputing.com", 443, destination=True, https=True)
 
 
 @pytest.mark.parametrize(("set_by_operator", "expected"), [(None, "true"), ("false", "false")])
