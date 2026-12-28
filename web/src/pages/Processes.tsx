@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { api, type Process, type Processes as Answer, type QueueWait } from '../api/client'
 import { useCan } from '../auth/permissions'
@@ -6,6 +6,7 @@ import EmptyRow from '../components/EmptyRow'
 import ErrorText from '../components/ErrorText'
 import MetricCell from '../components/MetricCell'
 import Notice from '../components/Notice'
+import { ChartBoundary } from '../components/ErrorBoundary'
 import RefreshButton from '../components/RefreshButton'
 import { ChartCardSkeleton } from '../components/PipelineDetailSkeleton'
 import { SkeletonRows } from '../components/Skeleton'
@@ -230,9 +231,9 @@ export default function Processes() {
       {/* Drawn only once some run has started in the day: a chart of nothing says nothing. */}
       {queueWait?.hours.some((h) => h.runs > 0) && (
         <div className="chart-grid">
-          <Suspense fallback={<ChartCardSkeleton label="Loading the queue wait…" />}>
+          <ChartBoundary loading={<ChartCardSkeleton label="Loading the queue wait…" />}>
             <QueueWaitChart hours={queueWait.hours} />
-          </Suspense>
+          </ChartBoundary>
         </div>
       )}
       <div className="list-card">

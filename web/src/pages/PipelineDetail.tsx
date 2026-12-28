@@ -1,14 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react'
+import { lazy, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useCan, useCanOn } from '../auth/permissions'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
@@ -62,6 +52,7 @@ import { lineageNames } from '../lib/lineage'
 import ErrorText from '../components/ErrorText'
 import { describeTargetOptions } from '../lib/targetOptions'
 import { BASELINE_RUNS, MIN_SECONDS, rated, slowdown, slowdownText, withRated } from '../lib/throughput'
+import { ChartBoundary } from '../components/ErrorBoundary'
 import Notice from '../components/Notice'
 import Segmented from '../components/Segmented'
 
@@ -785,9 +776,9 @@ function PipelineDetailPage({ id }: { id: string | undefined }) {
           {chartRuns === null ? (
             !errors.charts && <ChartsSkeleton />
           ) : chartRuns.length > 0 ? (
-            <Suspense fallback={<ChartsSkeleton />}>
+            <ChartBoundary loading={<ChartsSkeleton />}>
               <RunCharts runs={chartRuns} history={history ?? chartRuns} />
-            </Suspense>
+            </ChartBoundary>
           ) : (
             <p className="list-help">No successful run yet: the charts draw successful runs only.</p>
           )}

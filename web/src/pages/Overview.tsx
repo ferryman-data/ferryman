@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useState } from 'react'
 import { useCan } from '../auth/permissions'
 import { Link } from 'react-router-dom'
 import {
@@ -10,6 +10,7 @@ import {
   type RunCounts,
   type RunStats,
 } from '../api/client'
+import { ChartBoundary } from '../components/ErrorBoundary'
 import MetricCell from '../components/MetricCell'
 import Notice from '../components/Notice'
 import Pagination from '../components/Pagination'
@@ -281,9 +282,9 @@ export default function Overview() {
           {/* The window's runs as bars, over the list whose toggle picks the window. */}
           {counts ? (
             <div className="chart-grid">
-              <Suspense fallback={<ChartCardSkeleton label="Loading the run counts…" />}>
+              <ChartBoundary loading={<ChartCardSkeleton label="Loading the run counts…" />}>
                 <RunCountsChart counts={counts} />
-              </Suspense>
+              </ChartBoundary>
             </div>
           ) : (
             !errors.counts && (

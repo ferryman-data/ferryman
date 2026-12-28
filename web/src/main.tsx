@@ -11,6 +11,7 @@ import '@fontsource/geist-mono/500.css'
 import './index.css'
 import App from './App.tsx'
 import { AuthProvider } from './auth/AuthContext'
+import { PageBoundary } from './components/ErrorBoundary'
 import { ToastProvider } from './toast/ToastContext'
 import { loadBackground } from './background'
 import { loadTheme, printInLight, showTheme } from './theme'
@@ -21,12 +22,15 @@ printInLight()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <BrowserRouter>
-      <AuthProvider>
-        <ToastProvider>
-          <App />
-        </ToastProvider>
-      </AuthProvider>
-    </BrowserRouter>
+    {/* What is outside a page's own boundary (Layout's): the shell itself, the sign-in page. */}
+    <PageBoundary>
+      <BrowserRouter>
+        <AuthProvider>
+          <ToastProvider>
+            <App />
+          </ToastProvider>
+        </AuthProvider>
+      </BrowserRouter>
+    </PageBoundary>
   </StrictMode>,
 )

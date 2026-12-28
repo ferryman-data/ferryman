@@ -13,7 +13,7 @@ export default function Notice({
   tone: 'warn' | 'info'
   title: ReactNode
   action?: ReactNode
-  role?: 'note' | 'status'
+  role?: 'note' | 'status' | 'alert'
   children?: ReactNode
 }) {
   return (
