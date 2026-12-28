@@ -854,6 +854,40 @@ describe('Wizard file settings', () => {
     })
   })
 
+  it('reads the columns once a setting that decides none is put right', async () => {
+    renderWizard()
+    await screen.findByRole('heading', { name: 'Route' })
+    await choose('Source connection', 'blob-src (Azure Blob Storage)')
+    await choose('Table / stream', 'orders')
+    await screen.findByRole('radio', { name: 'CSV' })
+    const files = () => screen.getByRole('spinbutton', { name: 'Files per run' })
+    fireEvent.change(files(), { target: { value: '-1' } })
+    // Its columns can't be read while another setting is refused.
+    fireEvent.click(screen.getByRole('radio', { name: 'Parquet' }))
+    const before = vi.mocked(api.streamSchema).mock.calls.length
+    fireEvent.change(files(), { target: { value: '5' } })
+    await waitFor(() => expect(vi.mocked(api.streamSchema).mock.calls.length).toBeGreaterThan(before))
+    expect(lastOptions()).toMatchObject({ file_format: 'parquet', files_per_run: 5 })
+  })
+
+  it('reads again after a reload with the settings the server had found, not the defaults', async () => {
+    seedDraft({
+      sourceConnId: 's3',
+      stream: 'orders',
+      readOptions: { files_per_run: 5 },
+      readOptionsRead: { file_format: 'csv', csv_delimiter: 'semicolon', csv_header: false },
+    })
+    renderWizard()
+    await waitFor(() =>
+      expect(lastOptions()).toMatchObject({
+        file_format: 'csv',
+        csv_delimiter: 'semicolon',
+        csv_header: false,
+        files_per_run: 5,
+      }),
+    )
+  })
+
   it('offers no source until the connector catalog says what choosing one asks for', async () => {
     // Chosen before it, a folder source was read as a table list: the old whole-container listing.
     let answer: (c: Awaited<ReturnType<typeof api.catalogConnectors>>) => void = () => {}
@@ -1021,6 +1055,14 @@ describe('Wizard initial load', () => {
     vi.spyOn(api, 'catalogOptions').mockRejectedValue(new Error('server down'))
     renderWizard()
     expect(await screen.findByText(/Could not load .*server down/)).toBeInTheDocument()
+  })
+
+  it('says why it cannot go on when the choices of the last steps could not be loaded', async () => {
+    vi.spyOn(api, 'catalogOptions').mockRejectedValue(new Error('server down'))
+    seedDraft({ sourceConnId: 's1', stream: 'orders', destConnId: 'd1', primaryKey: ['id'] })
+    renderWizard('/pipelines/new?step=3')
+    expect(await screen.findByText(/could not be loaded: reload the page/)).toBeInTheDocument()
+    expect(nextButton().disabled).toBe(true)
   })
 
   it('explains that connections are needed when there are none', async () => {
@@ -1314,6 +1356,23 @@ describe('Wizard rows per run', () => {
     ).toBeInTheDocument()
     fireEvent.change(field, { target: { value: '500' } })
     await waitFor(() => expect(nextButton().disabled).toBe(false))
+  })
+
+  it('hears text the browser cannot read typed into the empty box', async () => {
+    seedDraft({
+      sourceConnId: 's1',
+      stream: 'orders',
+      destConnId: 'd1',
+      readStrategy: 'INCREMENTAL',
+      cursorColumn: 'id',
+      primaryKey: ['id'],
+    })
+    renderWizard('/pipelines/new?step=3')
+    const field = await screen.findByRole('spinbutton', { name: 'Rows per run' })
+    await waitFor(() => expect(nextButton().disabled).toBe(false))
+    Object.defineProperty(field, 'validity', { value: { badInput: true }, configurable: true })
+    fireEvent.input(field)
+    expect(nextButton().disabled).toBe(true)
   })
 
   it('lets Next go again once the field with the bad row cap is gone', async () => {

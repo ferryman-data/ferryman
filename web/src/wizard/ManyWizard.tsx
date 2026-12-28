@@ -18,6 +18,7 @@ import ScheduleFields, { RetryFields, RunTimeoutField } from '../components/Sche
 import Select from '../components/Select'
 import { nameLimit } from '../lib/bytes'
 import { connectorName } from '../lib/connectors'
+import { useInvalidFields } from '../lib/invalidFields'
 import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { useLatestRequest } from '../lib/latest'
@@ -25,7 +26,7 @@ import { workQueue } from '../lib/pool'
 import {
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_DELAY_SECONDS,
-  MAX_ROWS_PER_RUN,
+  ROW_CAP_REFUSED,
   buildScheduleConfig,
   defaultTimed,
   timedProblem,
@@ -35,7 +36,14 @@ import type { TimedSchedule } from '../lib/schedule'
 import { placeText } from '../lib/target'
 import { shownTargetOptions, type TargetOptions } from '../lib/targetOptions'
 import BehaviorStep from './BehaviorStep'
-import { deleteReasonOf, noRowCapOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
+import {
+  deleteReasonOf,
+  noRowCapOf,
+  optionsMissing,
+  readReasonOf,
+  useBehaviorCorrection,
+  writeReasonOf,
+} from './behavior'
 import {
   cursorChoices,
   cursorLabel,
@@ -113,6 +121,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   const [typeChange, setTypeChange] = useState(draft.typeChange ?? 'STOP')
   const [lineage, setLineage] = useState<string[]>(draft.lineage ?? [])
   const [maxRowsPerRun, setMaxRowsPerRun] = useState<number | null>(draft.maxRowsPerRun ?? null)
+  const [invalidField, reportInvalid] = useInvalidFields()
   const [rowCapInvalid, setRowCapInvalid] = useState(false)
 
   const [scheduleType, setScheduleType] = useState(draft.scheduleType ?? 'FIXED_INTERVAL')
@@ -329,6 +338,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   const rowCap = readStrategy === 'INCREMENTAL' && !noRowCap ? maxRowsPerRun : null
 
   // The first unmet requirement of each step, in the order the step shows its fields.
+  const optionsReason = optionsMissing(errors.options)
   const routeBlocker = (): string | null => {
     if (!sourceConnId) return 'Pick a source connection.'
     if (needsNamespace && !namespace) return `Pick a ${(namespaceInfo?.label ?? 'namespace').toLowerCase()}.`
@@ -343,8 +353,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     if (readStrategy === 'INCREMENTAL') {
       if (reading) return "Reading the tables' columns…"
       if (!cursors.some((c) => c.column === cursorColumn)) return 'Pick a cursor column for Incremental.'
-      if (!noRowCap && rowCapInvalid)
-        return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
+      if (!noRowCap && rowCapInvalid) return ROW_CAP_REFUSED
     }
     const write = writeReason(writeMode)
     if (write) return `Pick another write mode: ${write}.`
@@ -354,6 +363,7 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
   }
   const scheduleBlocker = (): string | null =>
     (scheduleType === 'TIME_OF_DAY' ? timedProblem(timed) : null) ??
+    invalidField ??
     retryProblem(maxRetries, retryDelaySeconds)
 
   // The step lives in the URL beside tables=many, capped at the first step that can't be passed.
@@ -655,9 +665,13 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
     step === 0
       ? routeBlocker()
       : step === 1
-        ? behaviorBlocker()
+        ? options
+          ? behaviorBlocker()
+          : optionsReason
         : step === 2
-          ? scheduleBlocker()
+          ? options
+            ? scheduleBlocker()
+            : optionsReason
           : reviewBlocker()
   const why = blocker()
 
@@ -1072,13 +1086,20 @@ export default function ManyWizard({ onDone, onCancel }: { onDone: () => void; o
             onSla={setSlaSeconds}
             onMinInterval={setMinIntervalSeconds}
             onTimed={setTimed}
+            onInvalid={reportInvalid}
           />
-          <RunTimeoutField options={options} seconds={runTimeoutSeconds} onChange={setRunTimeoutSeconds} />
+          <RunTimeoutField
+            options={options}
+            seconds={runTimeoutSeconds}
+            onChange={setRunTimeoutSeconds}
+            onInvalid={reportInvalid}
+          />
           <RetryFields
             retries={maxRetries}
             delaySeconds={retryDelaySeconds}
             onRetries={setMaxRetries}
             onDelay={setRetryDelaySeconds}
+            onInvalid={reportInvalid}
           />
         </>
       )}

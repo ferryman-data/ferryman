@@ -11,7 +11,14 @@ import {
   type ReadOptions,
   type UniqueKey,
 } from '../api/client'
-import { deleteReasonOf, noRowCapOf, readReasonOf, useBehaviorCorrection, writeReasonOf } from './behavior'
+import {
+  deleteReasonOf,
+  noRowCapOf,
+  optionsMissing,
+  readReasonOf,
+  useBehaviorCorrection,
+  writeReasonOf,
+} from './behavior'
 import { nameLimit } from '../lib/bytes'
 import { placeText, routeEndText } from '../lib/target'
 import { suggestName } from '../lib/schedule'
@@ -35,7 +42,7 @@ import ScheduleStep from './ScheduleStep'
 import {
   DEFAULT_MAX_RETRIES,
   DEFAULT_RETRY_DELAY_SECONDS,
-  MAX_ROWS_PER_RUN,
+  ROW_CAP_REFUSED,
   buildScheduleConfig,
   defaultTimed,
   timedProblem,
@@ -43,6 +50,7 @@ import {
 } from '../lib/schedule'
 import type { TimedSchedule } from '../lib/schedule'
 import { useLatestRequest } from '../lib/latest'
+import { useInvalidFields } from '../lib/invalidFields'
 import { errorMessage, loadFailed } from '../lib/errors'
 import { useErrorSlots } from '../lib/errorSlots'
 import { clearDraft, draftOwner, loadDraft, saveDraft } from './draft'
@@ -100,7 +108,9 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
   // that takes such settings: what the user changed is state; the rest is the server's answer,
   // the settings the shown columns were read with.
   const [readOptionsEdit, setReadOptionsEdit] = useState<ReadOptions>(draft.readOptions ?? {})
-  const [readOptionsRead, setReadOptionsRead] = useState<ReadOptions | null>(null)
+  const [readOptionsRead, setReadOptionsRead] = useState<ReadOptions | null>(
+    draft.readOptionsRead && Object.keys(draft.readOptionsRead).length > 0 ? draft.readOptionsRead : null,
+  )
   const [readStrategy, setReadStrategy] = useState(draft.readStrategy ?? 'FULL_LOAD')
   const [cursorColumn, setCursorColumn] = useState(draft.cursorColumn ?? '')
   const [destConnId, setDestConnId] = useState(draft.destConnId ?? '')
@@ -179,6 +189,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     draft.retryDelaySeconds ?? DEFAULT_RETRY_DELAY_SECONDS,
   )
   // The cap's field holds text that isn't a cap; `maxRowsPerRun` is then what it held before.
+  const [invalidField, reportInvalid] = useInvalidFields()
   const [rowCapInvalid, setRowCapInvalid] = useState(false)
   // What the user typed. The suggestion below is derived from the route, so it follows it.
   const [nameEdit, setNameEdit] = useState(draft.name ?? '')
@@ -191,6 +202,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         namespace,
         stream,
         readOptions: readOptionsEdit,
+        readOptionsRead: readOptionsRead ?? {},
         destConnId,
         destNamespace: destNsEdit,
         destTable: destTableEdit,
@@ -225,6 +237,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     namespace,
     stream,
     readOptionsEdit,
+    readOptionsRead,
     destConnId,
     destNsEdit,
     destTableEdit,
@@ -669,7 +682,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (!readSchema) return
     const edits = { ...readOptionsEdit, [key]: value }
     setReadOptionsEdit(edits)
-    if (readSchema.properties?.[key]?.['x-editable']) return
+    // Unless the columns weren't read for what another setting still needed: this may be the one.
+    if (readSchema.properties?.[key]?.['x-editable'] && schemaState !== 'none') return
     setColumns({})
     setPkEdit([])
     setLeftOutEdit([])
@@ -680,11 +694,6 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     setNoCdc(false)
     setCursorColumn('')
     const shown = shownReadOptions(readSchema, { ...(readOptionsRead ?? {}), ...edits })
-    if (readOptionProblem(readSchema, shown)) {
-      beginSchemaRequest()
-      setSchemaState('none')
-      return
-    }
     await loadColumns(sourceConnId, stream, chosenNamespace || undefined, shown)
   }
   async function loadNamespaces(id: string) {
@@ -727,6 +736,11 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     const isCurrent = beginSchemaRequest()
     setErrorFor('schema', null)
     if (!id || !s) return
+    // Settings that still need something are not read with: the step says what.
+    if (readSchema && settings && readOptionProblem(readSchema, settings)) {
+      setSchemaState('none')
+      return
+    }
     setSchemaState('loading')
     try {
       const {
@@ -808,11 +822,12 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     if (open) void loadNamespaces(id)
     if (open && !ns) return
     void loadStreams(id, ns)
-    // Read with the settings the user had changed; the server fills in the rest.
+    // Read with the settings the user had changed, over those the server had found: with the
+    // fields' defaults in their place, a semicolon-separated file came back read by commas.
     const edits = draft.readOptions ?? {}
     const settings =
       connector?.read_schema && Object.keys(edits).length > 0
-        ? shownReadOptions(connector.read_schema, edits)
+        ? shownReadOptions(connector.read_schema, { ...draft.readOptionsRead, ...edits })
         : undefined
     if (draft.stream) void loadColumns(id, draft.stream, ns, settings)
     // Once, from the draft as it was loaded.
@@ -855,6 +870,8 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     }
     if (!primaryKey.every((c) => Object.hasOwn(columns, c)))
       return "The primary key names a column this table doesn't have: go back to Columns & key."
+    // The last two steps are drawn from the options, and were an empty page without them.
+    if (!options) return optionsMissing(errors.options)
     if (step === 2) {
       const read = readReason(readStrategy)
       if (read) return `Pick another read strategy: ${read}.`
@@ -863,8 +880,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
         !(Object.hasOwn(columns, cursor) && cursorChoices.includes(cursor))
       )
         return 'Pick a cursor column for Incremental.'
-      if (readStrategy === 'INCREMENTAL' && !noRowCap && rowCapInvalid)
-        return `Rows per run takes a whole number from 1 to ${MAX_ROWS_PER_RUN.toLocaleString('en-US')}, or nothing.`
+      if (readStrategy === 'INCREMENTAL' && !noRowCap && rowCapInvalid) return ROW_CAP_REFUSED
       const write = writeReason(writeMode)
       if (write) return `Pick another write mode: ${write}.`
       const del = deleteReason(deleteStrategy)
@@ -873,6 +889,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
     }
     return (
       (scheduleType === 'TIME_OF_DAY' ? timedProblem(timed) : null) ??
+      invalidField ??
       retryProblem(maxRetries, retryDelaySeconds) ??
       (name.trim() ? null : 'Give the pipeline a name.') ??
       // Until pre-flight answers, what the destination would lose is unknown: a pipeline created
@@ -1140,6 +1157,7 @@ export default function Wizard({ onDone, onCancel }: { onDone: () => void; onCan
           onTimed={setTimed}
           onRunTimeout={setRunTimeoutSeconds}
           onMaxRetries={setMaxRetries}
+          onInvalid={reportInvalid}
           onRetryDelay={setRetryDelaySeconds}
           onName={(v) => {
             setNameTouched(true)

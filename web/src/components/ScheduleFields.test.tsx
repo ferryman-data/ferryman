@@ -129,6 +129,33 @@ describe('ScheduleFields', () => {
     expect(p.onInterval).not.toHaveBeenCalled()
   })
 
+  it('tells the form of a custom value it does not apply, and says so once the box is left', () => {
+    const onInvalid = vi.fn()
+    setup({ onInvalid, intervalSeconds: 2700 })
+    const box = customBox() as HTMLInputElement
+    expect(onInvalid).toHaveBeenLastCalledWith('Run every', false)
+    // Emptied, no preset holds the 45 minutes that would still be saved.
+    fireEvent.change(box, { target: { value: '' } })
+    expect(onInvalid).toHaveBeenLastCalledWith('Run every', true)
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.blur(box)
+    expect(screen.getByRole('alert')).toHaveTextContent("A number above 0; this value isn't applied.")
+    expect(box).toBeInvalid()
+    fireEvent.click(screen.getByRole('button', { name: '1h' }))
+    expect(onInvalid).toHaveBeenLastCalledWith('Run every', false)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('refuses text the browser cannot read, though the box was empty and still reads as empty', () => {
+    const onInvalid = vi.fn()
+    setup({ onInvalid })
+    const box = customBox() as HTMLInputElement
+    expect(onInvalid).toHaveBeenLastCalledWith('Run every', false)
+    Object.defineProperty(box, 'validity', { value: { badInput: true }, configurable: true })
+    fireEvent.input(box)
+    expect(onInvalid).toHaveBeenLastCalledWith('Run every', true)
+  })
+
   it('keeps the custom box and its unit away until Custom is chosen, and the preset until a value is typed', () => {
     // Three of these on a screen showed nine controls for three values.
     setup({ intervalSeconds: 900 })
@@ -219,6 +246,16 @@ describe('RetryFields', () => {
     fireEvent.blur(input)
     expect(p.onRetries).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('alert')).toHaveTextContent('A whole number from 0 to 10')
+  })
+
+  it('tells the form of a count it does not apply', () => {
+    const onInvalid = vi.fn()
+    retries({ onInvalid })
+    const input = screen.getByLabelText('Retries after a failure')
+    fireEvent.change(input, { target: { value: '11' } })
+    expect(onInvalid).toHaveBeenLastCalledWith('Retries after a failure', true)
+    fireEvent.change(input, { target: { value: '2' } })
+    expect(onInvalid).toHaveBeenLastCalledWith('Retries after a failure', false)
   })
 
   it('asks for no delay when there are no retries', () => {

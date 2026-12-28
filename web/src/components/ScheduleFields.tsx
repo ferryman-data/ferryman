@@ -25,6 +25,7 @@ import {
   toSeconds,
 } from '../lib/schedule'
 import type { TimedSchedule } from '../lib/schedule'
+import type { OnInvalid } from '../lib/invalidFields'
 
 interface Props {
   options: CatalogOptions
@@ -38,6 +39,8 @@ interface Props {
   onInterval: (s: number) => void
   onSla: (s: number) => void
   onMinInterval: (s: number) => void
+  // Told of a custom value that isn't applied (lib/invalidFields.ts), so the form can hold its save.
+  onInvalid?: OnInvalid
 }
 
 // One preset row + custom value/unit pair. Used for the fixed interval, the SLA
@@ -53,6 +56,7 @@ function DurationField({
   onDefault,
   maxSeconds,
   minSeconds,
+  onInvalid,
 }: {
   label: string
   hint?: string
@@ -63,6 +67,7 @@ function DurationField({
   onDefault?: () => void
   maxSeconds?: number
   minSeconds?: number
+  onInvalid?: OnInvalid
 }) {
   // A stored value that matches no preset starts as the custom value, or the current
   // schedule would show as nothing selected.
@@ -74,6 +79,10 @@ function DurationField({
     custom !== null && custom % 3600 === 0 ? 'hours' : 'minutes',
   )
   const [tooLong, setTooLong] = useState(false)
+  // The browser's word for text it can't read as a number ("-", "1e"): the value is then ''.
+  const [unreadable, setUnreadable] = useState(false)
+  // A box being typed in is not told it is wrong until it is left.
+  const [left, setLeft] = useState(false)
   // The custom box and its unit show only once Custom is chosen (or a stored value is one): three
   // of these on a screen showed nine controls for three values. `true` is "opened by a press",
   // which takes the focus to the box; a stored custom value opens it without.
@@ -85,6 +94,26 @@ function DurationField({
   useEffect(() => {
     if (customOpen === true) customInput.current?.focus()
   }, [customOpen])
+
+  // What the box shows and `seconds` doesn't hold. Empty is fine while a choice beside it holds.
+  const held = seconds === null || presets.some((pr) => pr.seconds === seconds)
+  const refused =
+    Boolean(customOpen) &&
+    (tooLong || unreadable || (customValue === '' ? !held : !(Number(customValue) > 0)))
+  useEffect(() => {
+    onInvalid?.(label, refused)
+    // The box goes with its text when the field does, and comes back showing what is held.
+    return () => onInvalid?.(label, false)
+  }, [label, refused, onInvalid])
+  const shownError = tooLong || (refused && left)
+
+  const closeCustom = () => {
+    setCustomValue('')
+    setTooLong(false)
+    setUnreadable(false)
+    setLeft(false)
+    setCustomOpen(false)
+  }
 
   const applyCustom = (value: string, u: 'minutes' | 'hours') => {
     setCustomValue(value)
@@ -110,9 +139,7 @@ function DurationField({
             className={customValue === '' && seconds === null ? 'preset on' : 'preset'}
             aria-pressed={customValue === '' && seconds === null}
             onClick={() => {
-              setCustomValue('')
-              setTooLong(false)
-              setCustomOpen(false)
+              closeCustom()
               onDefault()
             }}
           >
@@ -127,9 +154,7 @@ function DurationField({
             className={customValue === '' && seconds === pr.seconds ? 'preset on' : 'preset'}
             aria-pressed={customValue === '' && seconds === pr.seconds}
             onClick={() => {
-              setCustomValue('')
-              setTooLong(false)
-              setCustomOpen(false)
+              closeCustom()
               onChange(pr.seconds)
             }}
           >
@@ -160,9 +185,13 @@ function DurationField({
               min={1}
               placeholder="e.g. 45"
               value={customValue}
-              aria-invalid={tooLong || undefined}
-              aria-describedby={tooLong ? errorId : undefined}
+              aria-invalid={shownError || undefined}
+              aria-describedby={shownError ? errorId : undefined}
               onChange={(e) => applyCustom(e.target.value, unit)}
+              // React sends no change for text the browser can't read typed into an empty box: the
+              // value was '' and still is.
+              onInput={(e) => setUnreadable(e.currentTarget.validity.badInput)}
+              onBlur={() => setLeft(true)}
             />
           </label>
           <div className="seg-field">
@@ -180,9 +209,11 @@ function DurationField({
           </div>
         </div>
       )}
-      {tooLong && maxSeconds !== undefined && (
+      {shownError && (
         <p className="error small" role="alert" id={errorId}>
-          At most {formatSeconds(maxSeconds)}; this value isn't applied.
+          {tooLong && maxSeconds !== undefined
+            ? `At most ${formatSeconds(maxSeconds)}; this value isn't applied.`
+            : "A number above 0; this value isn't applied."}
         </p>
       )}
     </div>
@@ -328,6 +359,7 @@ export default function ScheduleFields(p: Props) {
           presets={INTERVAL_PRESETS}
           seconds={p.intervalSeconds}
           onChange={p.onInterval}
+          onInvalid={p.onInvalid}
         />
       )}
 
@@ -341,6 +373,7 @@ export default function ScheduleFields(p: Props) {
             presets={SLA_PRESETS}
             seconds={p.slaSeconds}
             onChange={p.onSla}
+            onInvalid={p.onInvalid}
           />
           <DurationField
             label="But no more often than every"
@@ -348,6 +381,7 @@ export default function ScheduleFields(p: Props) {
             presets={MIN_INTERVAL_PRESETS}
             seconds={p.minIntervalSeconds}
             onChange={p.onMinInterval}
+            onInvalid={p.onInvalid}
           />
         </>
       )}
@@ -360,10 +394,12 @@ export function RunTimeoutField({
   options,
   seconds,
   onChange,
+  onInvalid,
 }: {
   options: CatalogOptions
   seconds: number | null
   onChange: (s: number | null) => void
+  onInvalid?: OnInvalid
 }) {
   return (
     <DurationField
@@ -375,9 +411,12 @@ export function RunTimeoutField({
       defaultLabel={`Default (${formatSeconds(options.run_timeout_default_seconds)})`}
       onDefault={() => onChange(null)}
       maxSeconds={MAX_RUN_TIMEOUT_SECONDS}
+      onInvalid={onInvalid}
     />
   )
 }
+
+const RETRIES = 'Retries after a failure'
 
 // Beside the time limit in the wizard and the edit form. A count that isn't a whole number in range
 // is shown, said so on blur, and not applied, as the row cap is.
@@ -386,11 +425,13 @@ export function RetryFields({
   delaySeconds,
   onRetries,
   onDelay,
+  onInvalid,
 }: {
   retries: number
   delaySeconds: number
   onRetries: (n: number) => void
   onDelay: (s: number) => void
+  onInvalid?: OnInvalid
 }) {
   const [text, setText] = useState(String(retries))
   const [invalid, setInvalid] = useState(false)
@@ -407,12 +448,17 @@ export function RetryFields({
       onRetries(Number(value))
     }
   }
+  const refused = !fits(text)
+  useEffect(() => {
+    onInvalid?.(RETRIES, refused)
+    return () => onInvalid?.(RETRIES, false)
+  }, [refused, onInvalid])
   const problem = retryProblem(retries, delaySeconds)
   return (
     <>
       <div className="field">
         <label>
-          Retries after a failure
+          {RETRIES}
           <input
             className="short"
             type="number"
@@ -449,6 +495,7 @@ export function RetryFields({
           onChange={onDelay}
           maxSeconds={MAX_RETRY_DELAY_SECONDS}
           minSeconds={1}
+          onInvalid={onInvalid}
         />
       )}
       {problem && (

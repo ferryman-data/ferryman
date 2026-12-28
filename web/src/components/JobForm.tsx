@@ -9,6 +9,7 @@ import {
   type Pipeline,
 } from '../api/client'
 import { useCan } from '../auth/permissions'
+import { useInvalidFields } from '../lib/invalidFields'
 import { loadFailed } from '../lib/errors'
 import {
   MAX_JOB_PARAMETERS,
@@ -99,6 +100,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
   const [scheduleType, setScheduleType] = useState(existing?.schedule_type ?? 'MANUAL')
   const cfg = existing?.schedule_config as { interval_seconds?: number } | null | undefined
   const [intervalSeconds, setIntervalSeconds] = useState(cfg?.interval_seconds ?? 3600)
+  const [invalidField, reportInvalid] = useInvalidFields()
   const [timed, setTimed] = useState(() =>
     timedFromConfig(existing?.schedule_type === 'TIME_OF_DAY' ? existing.schedule_config : null),
   )
@@ -195,7 +197,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
   const why =
     jobProblem(name, steps, canSql ? sentParameters : []) ??
     (scheduleType === 'TIME_OF_DAY' ? timedProblem(timed) : null) ??
-    null
+    invalidField
 
   const save = async () => {
     setBusy(true)
@@ -539,6 +541,7 @@ export default function JobForm({ existing, onSaved, onCancel }: Props) {
         onSla={() => {}}
         onMinInterval={() => {}}
         onTimed={setTimed}
+        onInvalid={reportInvalid}
       />
 
       <div className="form-foot">

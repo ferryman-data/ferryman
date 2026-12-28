@@ -36,8 +36,15 @@ import {
 import RouteLabel from './RouteLabel'
 import { writesToText } from '../lib/target'
 import ScheduleFields, { RetryFields, RunTimeoutField } from './ScheduleFields'
-import { buildScheduleConfig, retryProblem, timedFromConfig, timedProblem } from '../lib/schedule'
+import {
+  ROW_CAP_REFUSED,
+  buildScheduleConfig,
+  retryProblem,
+  timedFromConfig,
+  timedProblem,
+} from '../lib/schedule'
 import { useToast } from '../toast/ToastContext'
+import { useInvalidFields } from '../lib/invalidFields'
 import { loadFailed } from '../lib/errors'
 import { useCan } from '../auth/permissions'
 import { columnsChoice, copiedColumns, toggled } from '../lib/columns'
@@ -121,6 +128,8 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
   )
   const [runTimeoutSeconds, setRunTimeoutSeconds] = useState(pipeline.run_timeout_seconds ?? null)
   const [maxRowsPerRun, setMaxRowsPerRun] = useState(pipeline.max_rows_per_run ?? null)
+  const [invalidField, reportInvalid] = useInvalidFields()
+  const [rowCapInvalid, setRowCapInvalid] = useState(false)
   const [maxRetries, setMaxRetries] = useState(pipeline.max_retries)
   const [retryDelaySeconds, setRetryDelaySeconds] = useState(pipeline.retry_delay_seconds)
   // The read settings the user changed, of those an existing pipeline may change (x-editable).
@@ -361,6 +370,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     const read = readReason(readStrategy)
     if (read) return `Pick another read strategy: ${read}.`
     if (readStrategy === 'INCREMENTAL' && !cursor) return 'Pick a cursor column for INCREMENTAL.'
+    if (readStrategy === 'INCREMENTAL' && !noRowCap && rowCapInvalid) return ROW_CAP_REFUSED
     const write = writeReason(writeMode)
     if (write) return `Pick another write mode: ${write}.`
     const del = deleteReason(deleteStrategy)
@@ -372,6 +382,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
     const readSetting = editableRead ? readOptionProblem(editableRead, readValues) : null
     if (readSetting) return readSetting
     if (scheduleType === 'TIME_OF_DAY' && timedProblem(timed)) return timedProblem(timed)
+    if (invalidField) return invalidField
     return retryProblem(maxRetries, retryDelaySeconds)
   }
   const settingsWhy = settingsBlocker()
@@ -611,6 +622,7 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onCursor={setCursorColumn}
             maxRowsPerRun={maxRowsPerRun}
             onMaxRowsPerRun={setMaxRowsPerRun}
+            onRowCapInvalid={setRowCapInvalid}
             noRowCap={noRowCap}
             cdcPrerequisites={sourceConnector?.cdc_prerequisites}
             lineage={lineage}
@@ -740,13 +752,20 @@ export default function PipelineEditForm({ pipeline, onSaved, onCancel }: Props)
             onSla={setSlaSeconds}
             onMinInterval={setMinIntervalSeconds}
             onTimed={setTimed}
+            onInvalid={reportInvalid}
           />
-          <RunTimeoutField options={options} seconds={runTimeoutSeconds} onChange={setRunTimeoutSeconds} />
+          <RunTimeoutField
+            options={options}
+            seconds={runTimeoutSeconds}
+            onChange={setRunTimeoutSeconds}
+            onInvalid={reportInvalid}
+          />
           <RetryFields
             retries={maxRetries}
             delaySeconds={retryDelaySeconds}
             onRetries={setMaxRetries}
             onDelay={setRetryDelaySeconds}
+            onInvalid={reportInvalid}
           />
         </>
       )}

@@ -121,6 +121,22 @@ describe('PipelineEditForm', () => {
     )
   })
 
+  it('will not save while a number box shows something it has not applied', async () => {
+    stubCatalog()
+    renderForm(pipeline())
+    const save = await enabled(await screen.findByRole('button', { name: 'Save changes' }))
+    const every = screen.getByRole('group', { name: 'Run every' })
+    fireEvent.click(within(every).getByRole('button', { name: 'Custom…' }))
+    fireEvent.change(within(every).getByLabelText('Custom'), { target: { value: '0' } })
+    expect(save).toBeDisabled()
+    expect(save).toHaveAccessibleDescription(/“Run every”/)
+    fireEvent.click(within(every).getByRole('button', { name: '1h' }))
+    expect(save).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('Rows per run'), { target: { value: '0' } })
+    expect(save).toBeDisabled()
+    expect(save).toHaveAccessibleDescription(/Rows per run takes a whole number/)
+  })
+
   it('asks for no namespace when the pipeline has none', async () => {
     stubCatalog()
     renderForm(pipeline())
