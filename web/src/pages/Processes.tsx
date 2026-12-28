@@ -69,7 +69,7 @@ export default function Processes() {
   const beginQueueWait = useLatestRequest()
   const loadQueueWait = useCallback(() => {
     const isCurrent = beginQueueWait()
-    api
+    return api
       .queueWait()
       .then((a) => {
         if (!isCurrent()) return
@@ -80,13 +80,15 @@ export default function Processes() {
         if (isCurrent()) setErrorFor('queueWait', loadFailed('the queue wait', e))
       })
   }, [beginQueueWait, setErrorFor])
-  useEffect(loadQueueWait, [loadQueueWait])
+  useEffect(() => {
+    void loadQueueWait()
+  }, [loadQueueWait])
   usePolling(loadQueueWait, true, QUEUE_WAIT_POLL_MS)
 
-  // Whether the newest request is still unanswered. A poll waits for it: each request supersedes
-  // the one before it, so polls sent faster than the API answers would each discard the last,
-  // and the page would go on showing a process as running long after it stopped. Only the newest
-  // counts: a request Refresh superseded may never answer, and must not stop the polls for good.
+  // Whether the newest request is still unanswered. A poll waits for it as `usePolling` has every
+  // poll wait for the one before, but here from the first load on, since this page polls before
+  // it has an answer. Only the newest counts: a request Refresh superseded may never answer, and
+  // must not hold the polls back.
   const waiting = useRef(false)
 
   const load = useCallback(() => {

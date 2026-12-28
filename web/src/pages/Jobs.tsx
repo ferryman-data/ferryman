@@ -46,7 +46,7 @@ export default function Jobs() {
   }, [load])
   // Follow a run in flight without a reload; stops once none is.
   usePolling(
-    () => void load(),
+    load,
     (jobs ?? []).some((j) => j.last_run && jobRunActive(j.last_run)),
   )
 

@@ -82,7 +82,7 @@ function JobRunPage({ jobId, runId }: { jobId: string | undefined; runId: string
     }
   }, [jobId, setErrorFor])
 
-  usePolling(() => void loadRun(), Boolean(run && jobRunActive(run)))
+  usePolling(loadRun, Boolean(run && jobRunActive(run)))
 
   const section = { label: 'Jobs', to: '/jobs' }
   if (!run)

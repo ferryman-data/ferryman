@@ -114,10 +114,7 @@ function JobPage({ id }: { id: string | undefined }) {
   }, [loadRuns])
 
   const refresh = () => Promise.all([loadJob(), loadRuns()])
-  usePolling(
-    () => void refresh(),
-    (runs ?? []).some(jobRunActive) || Boolean(job?.last_run && jobRunActive(job.last_run)),
-  )
+  usePolling(refresh, (runs ?? []).some(jobRunActive) || Boolean(job?.last_run && jobRunActive(job.last_run)))
 
   if (!job)
     return errors.job ? (
