@@ -635,6 +635,8 @@ export interface Restart {
   run_id?: string | null
   cursor_column?: string | null
   cursor_value?: string | number | null
+  // The watermark digit for digit, as RestartPoint's.
+  cursor_text?: string | null
   completed_at?: string | null
   set_at: string
   // 'connection': set because its connection moved; it can't be canceled, the old checkpoint

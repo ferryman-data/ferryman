@@ -16,6 +16,7 @@ describe('restartText', () => {
         run_id: 'r1',
         cursor_column: 'updated_at',
         cursor_value: '2026-10-19T08:00:00+00:00',
+        cursor_text: '2026-10-19T08:00:00+00:00',
         completed_at: '2026-10-19T08:01:00Z',
         set_at: '2026-10-24T10:00:00Z',
       },
@@ -23,6 +24,21 @@ describe('restartText', () => {
     )
     expect(text).toContain('reads past updated_at 2026-10-19T08:00:00+00:00')
     expect(text).toContain('(the run of ')
+  })
+
+  it('names a big number digit for digit, as the dialog does', () => {
+    const text = restartText(
+      {
+        from: 'run',
+        cursor_column: 'seq',
+        // What a browser makes of 9007199254740993.
+        cursor_value: 9007199254740992,
+        cursor_text: '9007199254740993',
+        set_at: '2026-10-24T10:00:00Z',
+      },
+      'INCREMENTAL',
+    )
+    expect(text).toContain('reads past seq 9007199254740993')
   })
 })
 
