@@ -348,7 +348,7 @@ _NAMES = re.compile(rf"{_IDENT}(?:\s*\.\s*{_IDENT})?")
 _REPLACES = re.compile(
     r"\s*(?:RENAME\s+TABLE\b|DROP\s+(?:TABLE|DATABASE|SCHEMA)\b|CREATE\s+OR\s+REPLACE\s+TABLE\b"
     r"|ALTER\s+(?:ONLINE\s+)?(?:IGNORE\s+)?TABLE\b.*?(?:\bRENAME\s+(?!COLUMN\b|INDEX\b|KEY\b)"
-    r"|\b(?:DROP|TRUNCATE|EXCHANGE|CONVERT)\s+PARTITION\b|\bCONVERT\s+TABLE\b|\bIMPORT\s+TABLESPACE\b))",
+    r"|\b(?:DROP|TRUNCATE|EXCHANGE|CONVERT)\s+PARTITION\b|\bCONVERT\s+TABLE\b|\bIMPORT\s+(?:PARTITION\b.*?\s)?TABLESPACE\b))",
     re.IGNORECASE | re.DOTALL,
 )
 _DROPS_DATABASE = re.compile(r"\s*DROP\s+(?:DATABASE|SCHEMA)\b", re.IGNORECASE)
