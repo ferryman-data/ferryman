@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react'
 
 export const POLL_INTERVAL_MS = 3000
 // How long a poll that hasn't answered holds the next one back. Past it the answer is taken for
-// lost, so one that never comes can't stop the page for good.
-export const POLL_LOST_AFTER_MS = 60_000
+// lost, so one that never comes can't stop the page for good. Longer than nginx waits for the API
+// (300 s, nginx.conf.template): sooner, and answers that are only slow would each be discarded.
+export const POLL_LOST_AFTER_MS = 330_000
 
 // Calls `refresh` every `intervalMs` while `enabled`, so a screen showing a queued or running
 // run can follow it without a reload. Callers pass `enabled` only while something on screen is

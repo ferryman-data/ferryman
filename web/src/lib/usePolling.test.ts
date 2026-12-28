@@ -78,6 +78,13 @@ describe('usePolling', () => {
     expect(refresh).toHaveBeenCalledTimes(2)
   })
 
+  it('waits for an answer as long as nginx does', async () => {
+    const refresh = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 299_000)))
+    renderHook(() => usePolling(refresh, true, 1000))
+    await act(() => vi.advanceTimersByTimeAsync(299_000))
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+
   it('asks again after a poll that failed, and after one whose answer never came', async () => {
     const refresh = vi.fn((): Promise<void> => new Promise(() => {}))
     refresh.mockImplementationOnce(() => Promise.reject(new Error('down')))

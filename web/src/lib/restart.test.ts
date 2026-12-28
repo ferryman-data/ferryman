@@ -39,6 +39,9 @@ describe('restartText', () => {
       'INCREMENTAL',
     )
     expect(text).toContain('reads past seq 9007199254740993')
+
+    const older = { from: 'run' as const, cursor_column: 'seq', cursor_value: 7, set_at: '' }
+    expect(restartText(older, 'INCREMENTAL')).toContain('reads past seq 7')
   })
 })
 
