@@ -37,9 +37,10 @@ def _store_secret(db: Session, fernet: Keys, tenant_id: uuid.UUID, name: str, va
     return secret
 
 
-def _commit_unique(db: Session) -> None:
-    with conflict(db, "A cloud credential with that name already exists"):
-        db.commit()
+def _unique_name(db: Session):
+    # Round every write a taken name can be refused at: a flush meets the constraint before the
+    # commit does.
+    return conflict(db, "A cloud credential with that name already exists")
 
 
 def can_attach(actor: Principal, access_teams: list | None) -> bool:
@@ -79,17 +80,18 @@ def create_credential(db: Session, fernet: Keys, tenant_id: uuid.UUID, body: Clo
     name = body.name
     settings = _checked_settings(body.provider, body.settings)
     access_teams = check_access_teams(db, tenant_id, body.access_teams)
-    secret = _store_secret(db, fernet, tenant_id, name, body.secret)
-    row = CloudCredential(
-        tenant_id=tenant_id,
-        name=name,
-        provider=body.provider,
-        settings=settings,
-        secret_id=secret.id,
-        access_teams=access_teams,
-    )
-    db.add(row)
-    _commit_unique(db)
+    with _unique_name(db):
+        secret = _store_secret(db, fernet, tenant_id, name, body.secret)
+        row = CloudCredential(
+            tenant_id=tenant_id,
+            name=name,
+            provider=body.provider,
+            settings=settings,
+            secret_id=secret.id,
+            access_teams=access_teams,
+        )
+        db.add(row)
+        db.commit()
     return row
 
 
@@ -110,14 +112,15 @@ def update_credential(
                 detail="Enter the secret again: it belongs to the client or access key id you changed",
             )
         row.settings = settings
-    if patch.get("secret") is not None:
-        old = row.secret_id
-        row.secret_id = _store_secret(db, fernet, tenant_id, row.name, patch["secret"]).id
-        db.flush()
-        db.delete(db.get(Secret, old))
-    if "access_teams" in patch:
-        row.access_teams = check_access_teams(db, tenant_id, patch["access_teams"], row.access_teams)
-    _commit_unique(db)
+    with _unique_name(db):
+        if patch.get("secret") is not None:
+            old = row.secret_id
+            row.secret_id = _store_secret(db, fernet, tenant_id, row.name, patch["secret"]).id
+            db.flush()
+            db.delete(db.get(Secret, old))
+        if "access_teams" in patch:
+            row.access_teams = check_access_teams(db, tenant_id, patch["access_teams"], row.access_teams)
+        db.commit()
     return row
 
 

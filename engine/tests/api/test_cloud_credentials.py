@@ -273,3 +273,14 @@ def test_a_name_of_only_spaces_is_refused_and_one_with_spaces_is_trimmed(client,
     assert created.status_code == 201, created.text
     assert created.json()["name"] == "prod"
     assert client.patch(f"/cloud-credentials/{created.json()['id']}", json={"name": "   "}).status_code == 422
+
+
+def test_a_taken_name_is_a_conflict_whatever_else_is_changed_with_it(client, user):
+    login(client, user)
+    _create(client)
+    team = _team(client)
+    other = _create(client, name="other").json()["id"]
+    for change in ({"secret": "rotated"}, {"access_teams": [team]}, {}):
+        r = client.patch(f"/cloud-credentials/{other}", json={"name": "prod", **change})
+        assert (r.status_code, r.json()["detail"]) == (409, "A cloud credential with that name already exists")
+    assert client.get(f"/cloud-credentials/{other}").json()["name"] == "other"

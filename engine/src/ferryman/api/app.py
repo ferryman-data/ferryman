@@ -102,6 +102,12 @@ def create_app(
         detail = [{k: e[k] for k in ("loc", "msg", "type") if k in e} for e in exc.errors()]
         return JSONResponse(status_code=422, content={"detail": detail})
 
+    @app.exception_handler(Exception)
+    async def unhandled_error(request: Request, exc: Exception):
+        # Answered outside every middleware below, which add nothing to it: it carries the
+        # headers itself. Starlette raises the error on for the log.
+        return JSONResponse(status_code=500, content={"detail": "Internal Server Error"}, headers=_SECURITY_HEADERS)
+
     @app.middleware("http")
     async def require_csrf_header(request: Request, call_next):
         # A request presenting an API key is authenticated by the key alone (deps ignore the
