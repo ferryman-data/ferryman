@@ -575,4 +575,4 @@ The oldest-queued metric and the Processes page counted a retry's backoff as tim
 
 ## A pipeline resumed while a job run still owes its step (2026-12-28)
 
-`jobs.still_runs` looked at a pipeline's latest run for the job run it was a step of. A pipeline paused before its step's first attempt has no such run: taken out of the job, scheduled and resumed, it ran on its own schedule while the job run still owed its step. `jobs.still_run` asks the job runs that are going, in one query for all the pipelines a pass looks at.
+`jobs.still_runs` looked at a pipeline's latest run for the job run it was a step of. A pipeline paused before its step's first attempt has no such run: taken out of the job, scheduled and resumed, it ran on its own schedule while the job run still owed its step. `jobs.still_run` asks the job runs that are going, in one query for all the pipelines a list or a scheduling pass looks at. The pass runs it only once a pipeline is due.

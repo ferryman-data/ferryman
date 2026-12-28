@@ -1,6 +1,8 @@
+import functools
 import logging
 import time
 import uuid
+from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 
 import sqlalchemy as sa
@@ -299,11 +301,14 @@ class SchedulerService:
             sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE, ~pipeline_is_held())
         ).all()
 
+        # The running jobs' steps, read once in a pass and only when a pipeline in it is due.
+        named = functools.cache(lambda: jobs.named_by_running(self._session))
+
         # Each id kept apart: a commit expires every row, and one deleted since then raises on any
         # attribute, its id in the handler below included, which ended the pass for every tenant.
         for pipeline_id, pipeline in [(p.id, p) for p in pipelines]:
             try:
-                self._enqueue_if_due(pipeline)
+                self._enqueue_if_due(pipeline, named)
             except ObjectDeletedError:
                 self._session.rollback()
             except Exception:
@@ -312,7 +317,7 @@ class SchedulerService:
                 log.exception("Could not schedule pipeline %s", pipeline_id)
                 self._session.rollback()
 
-    def _enqueue_if_due(self, pipeline: Pipeline) -> None:
+    def _enqueue_if_due(self, pipeline: Pipeline, named: Callable[[], set[str]] | None = None) -> None:
         last_run = self._latest_run(pipeline.id)
         plan = upcoming_run(pipeline, last_run)
         if plan is None:
@@ -321,7 +326,7 @@ class SchedulerService:
         # (#126); a scheduled run or a next part only once it is due.
         if plan.kind != "retry" and plan.at > datetime.now(timezone.utc):
             return
-        if jobs.still_run(self._session, [pipeline]):
+        if jobs.still_run(self._session, [pipeline], named() if named else None):
             return
 
         outcome = self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt)
