@@ -2061,7 +2061,8 @@ class AzureSqlDestination(WarehouseDestination):
         # silently take the other's place. Not keys apart only by spaces at their end, which SQL
         # Server ignores under any collation: the guide says those are one. Only keys whose newest
         # change leaves a row: a key changed to the other spelling arrives as a delete of the one
-        # and an insert of the other.
+        # and an insert of the other, in that order. After the insert, the delete is of another
+        # row, and would take the inserted one with it.
         text = [c for c in pk if _base(final_cols[c]["type"]) in _TEXT]
         if not text:
             return
@@ -2069,10 +2070,11 @@ class AzureSqlDestination(WarehouseDestination):
         whole = ", ".join([*keys.values(), *(f"CONVERT(varbinary(900), RTRIM({keys[c]}))" for c in text)])
         named = ", ".join(f"{expr} AS {_qi(c)}" for c, expr in keys.items())
         if self._rows(
-            f"SELECT TOP 1 1 FROM (SELECT {named}, _dr_operation, "
+            f"SELECT TOP 1 1 FROM (SELECT {named}, _dr_seq, "
+            f"CASE WHEN _dr_operation = 'DELETE' THEN NULL ELSE _dr_seq END AS _dr_live, "
             f"ROW_NUMBER() OVER (PARTITION BY {whole} ORDER BY _dr_seq DESC) AS _dr_rn FROM {staging} WHERE {where}) k "
-            f"WHERE _dr_rn = 1 AND (_dr_operation IS NULL OR _dr_operation <> 'DELETE') "
-            f"GROUP BY {', '.join(_qi(c) for c in pk)} HAVING COUNT(*) > 1"
+            f"WHERE _dr_rn = 1 GROUP BY {', '.join(_qi(c) for c in pk)} "
+            f"HAVING COUNT(_dr_live) > 1 OR MAX(_dr_live) < MAX(_dr_seq)"
         ):
             raise PipelineConfigError(
                 f"The source has two rows whose keys ({', '.join(pk)}) differ only in case or accents, "
@@ -2092,7 +2094,7 @@ class AzureSqlDestination(WarehouseDestination):
 
     def _refuse_a_key_of_another_row(self, final, final_cols, pk, latest, seek, staging="", live="") -> None:
         # The same for a key staged alone, whose other spelling an earlier run wrote. With
-        # `staging`, a spelling some change in it names has had its say there: a key changed to
+        # `staging`, a spelling whose newest change there is its delete is gone: a key changed to
         # another case of itself is a delete of the one and an insert of the other. `live` leaves
         # out the table's rows marked deleted, whose key another row may take.
         text = self._respelled(final_cols, pk)
@@ -2106,7 +2108,8 @@ class AzureSqlDestination(WarehouseDestination):
         if staging:
             same = [f"{self._convert(f's.{_qi(c)}', final_cols[c])} = f.{_qi(c)}" for c in pk]
             same += [f"{spelled(self._convert(f's.{_qi(c)}', final_cols[c]))} = {spelled(f'f.{_qi(c)}')}" for c in text]
-            named = f" AND NOT EXISTS (SELECT 1 FROM {staging} s WHERE {' AND '.join(same)})"
+            newest = f"SELECT TOP 1 s._dr_operation FROM {staging} s WHERE {' AND '.join(same)} ORDER BY s._dr_seq DESC"
+            named = f" AND ISNULL(({newest}), '') <> 'DELETE'"
         apart = " OR ".join(f"{spelled(f'f.{_qi(c)}')} <> {spelled(f'l.{_qi(c)}')}" for c in text)
         if self._rows(
             f"SELECT TOP 1 1 FROM {latest} l JOIN {final} f{seek} ON {self._match(pk)} WHERE ({apart}){live}{named}"

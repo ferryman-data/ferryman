@@ -2704,6 +2704,11 @@ def test_a_change_to_a_key_the_table_holds_in_another_case(cfg):
         with pytest.raises(PipelineConfigError, match="already in the destination table"):
             _change(cfg, [event])
     assert _users(cfg) == [("ada", "one")]
+    # A delete of the other spelling after a change to this one is of another row, in the table or not.
+    for kept in ("ada", "bo"):
+        with pytest.raises(PipelineConfigError, match="differ only in case or accents"):
+            _change(cfg, [(Operation.UPDATE, kept, "two"), (Operation.DELETE, kept.upper(), None)])
+    assert _users(cfg) == [("ada", "one")]
     # A key changed to another case of itself, its old spelling's delete in the batch.
     _change(cfg, [(Operation.DELETE, "ada", None), (Operation.INSERT, "ADA", "two")])
     assert _users(cfg) == [("ADA", "two")]
