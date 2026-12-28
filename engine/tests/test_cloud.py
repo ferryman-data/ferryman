@@ -1,4 +1,5 @@
 import base64
+import http.client
 import io
 import json
 import sys
@@ -568,3 +569,36 @@ def test_a_refused_host_identity_says_azures_reason(monkeypatch):
     with pytest.raises(CloudError) as raised:
         cloud.host_azure_token(VAULT, environ={})
     assert str(raised.value) == "This host's Azure identity was refused a token: Identity not found"
+
+
+@pytest.mark.parametrize("token", [5, ["tok"], {"a": 1}, ""])
+def test_a_token_that_is_no_text_is_no_token(monkeypatch, token):
+    _opener(monkeypatch, {"access_token": token})
+    with pytest.raises(CloudError, match="without a token"):
+        cloud.azure_token(AZURE, "s3cret", cloud.AZURE_TEST_SCOPE)
+    with pytest.raises(CloudError, match="without a token"):
+        cloud.host_azure_token(cloud.AZURE_VAULT_SCOPE, environ={})
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_an_answer_that_is_not_json_says_so_and_is_not_repeated(monkeypatch, cut):
+    class Page(io.BytesIO):
+        def read(self, *args):
+            if cut:
+                raise http.client.IncompleteRead(b"<html>s3cret")
+            return super().read(*args)
+
+    opener = _opener(monkeypatch, None)
+    monkeypatch.setattr(opener, "open", lambda request, timeout: Page(b"<html>s3cret</html>"))
+    with pytest.raises(CloudError) as refused:
+        cloud.azure_token(AZURE, "s3cret", cloud.AZURE_TEST_SCOPE)
+    assert "Microsoft Entra" in str(refused.value) and "s3cret" not in str(refused.value)
+    with pytest.raises(CloudError, match="no Azure identity"):
+        cloud.host_azure_token(cloud.AZURE_VAULT_SCOPE, environ={})
+
+
+@pytest.mark.parametrize("body", [{"error_description": 5}, {"error_description": ["x"]}, {"error": {"a": 1}}, [], "x"])
+def test_a_refusal_with_no_words_says_its_status(monkeypatch, body):
+    _opener(monkeypatch, urllib.error.HTTPError("u", 401, "Unauthorized", {}, io.BytesIO(json.dumps(body).encode())))
+    with pytest.raises(CloudError, match="refused the sign-in: HTTP 401"):
+        cloud.azure_token(AZURE, "s3cret", cloud.AZURE_TEST_SCOPE)
