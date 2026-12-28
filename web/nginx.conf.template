@@ -9,8 +9,8 @@ server {
     root /usr/share/nginx/html;
 
     # The largest request the API takes is a job: 50 steps of 100,000 characters of SQL each
-    # (schemas.MAX_JOB_STEPS, SqlText), 5 MB as plain text and more with its line breaks escaped.
-    client_max_body_size 10m;
+    # (schemas.MAX_JOB_STEPS, SqlText), up to 20 MB in UTF-8 and more with its line breaks escaped.
+    client_max_body_size 32m;
     # The API answers some requests only once a customer's database has (a delete that drops a
     # table, a connection's check): given up on, they went on in the API and the page said failed.
     proxy_read_timeout 300s;

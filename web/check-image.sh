@@ -96,9 +96,9 @@ for path in / /pipelines/abc /favicon.svg /assets/nope.js; do
 done
 check "index is still not cached" "no-cache" "$(curl -sI "$base/" | tr -d '\r' | grep -i '^cache-control' || true)"
 check "the API's answers get no policy from the proxy" "none" "$(curl -sI "$base/api/health" | tr -d '\r' | grep -ci '^content-security-policy' | sed 's/^0$/none/' || true)"
-# The largest job is over nginx's default limit of 1 MB for a request.
-head -c 6000000 /dev/zero | tr '\0' 'a' >"$body"
-check "a large job reaches the API" "upstream took 6000000" "$(curl -s --data-binary "@$body" "$base/api/jobs")"
+# The largest job, 50 steps of 100,000 characters, each of up to four bytes, and what is around them.
+head -c 21000000 /dev/zero | tr '\0' 'a' >"$body"
+check "a large job reaches the API" "upstream took 21000000" "$(curl -s --data-binary "@$body" "$base/api/jobs")"
 # The same image in front of an API that is down (a port nothing listens on).
 docker run -d --name "$down" -e API_UPSTREAM="http://127.0.0.1:9" -p 127.0.0.1::8080 "$tag" >/dev/null
 down_base="http://127.0.0.1:$(docker port "$down" 8080/tcp | head -1 | sed 's/.*://')"
