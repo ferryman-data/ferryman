@@ -7,7 +7,10 @@ import httpx
 
 URL_VARIABLE = "FERRYMAN_URL"
 KEY_VARIABLE = "FERRYMAN_API_KEY"
-TIMEOUT_SECONDS = 30
+# Longer than the web image waits for the API (300 s, nginx.conf.template): given up on sooner, a
+# save or a delete the server goes on with is reported as one that failed.
+TIMEOUT_SECONDS = 330
+CONNECT_TIMEOUT_SECONDS = 30
 
 
 class ApiError(Exception):
@@ -130,7 +133,9 @@ def from_env(environ: Mapping[str, str] = os.environ) -> Api:
         raise ApiError(f"Set {KEY_VARIABLE} to an API key")
     # httpx joins a relative path onto the base only when the base ends in a slash.
     try:
-        client = httpx.Client(base_url=url.rstrip("/") + "/", timeout=TIMEOUT_SECONDS)
+        client = httpx.Client(
+            base_url=url.rstrip("/") + "/", timeout=httpx.Timeout(TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
+        )
     except httpx.InvalidURL:
         raise ApiError(f"{URL_VARIABLE} is not an address") from None
     return Api(client, key)

@@ -308,7 +308,6 @@ def test_a_status_is_set_last_and_in_the_steps_the_api_takes(api, deployment):  
         ("done", "created", "Connection lake"),
         # Made and disabled at once: it is not left active for the scheduler to find.
         ("done", "created", "Pipeline customers"),
-        ("done", "status", "Connection lake"),
         ("done", "status", "Pipeline orders"),
         ("done", "status", "Pipeline refunds"),
     ]
@@ -776,3 +775,125 @@ def test_a_connection_is_not_made_active_while_a_pipeline_it_still_carries_was_n
     ]
     assert outcomes[1].detail == "it is not made active: orders, on it, was not changed"
     assert _row(api, "connections", "warehouse")["status"] == "PAUSED"
+
+
+def test_a_connection_the_files_stop_is_stopped_before_anything_on_it_is_changed(api, deployment, client, monkeypatch):  # noqa: F811
+    # Left active until the statuses were set, its pipelines ran while they were being changed.
+    _made(client.post(f"/connections/{deployment['warehouse']['id']}/resume"))
+    at = []
+    for ask in ("post", "patch"):
+        was = getattr(api, ask)
+
+        def seen(path, *args, was=was, **kwargs):
+            if path == "pipelines" or path.startswith("pipelines/") and path != "pipelines/validate":
+                at.append((path.split("/")[0], _row(api, "connections", "warehouse")["status"]))
+            return was(path, *args, **kwargs)
+
+        monkeypatch.setattr(api, ask, seen)
+    found = _edit(documents(api), "Connection", "warehouse", top={"status": "DISABLED"})
+    found = _edit(found, "Pipeline", "orders", max_retries=5)
+    found.append(Document("Pipeline", "c", {**_of_spec(api, "orders"), "stream": "c"}))
+    assert _said(_apply(api, found)) == [
+        ("done", "status", "Connection warehouse"),
+        ("done", "created", "Pipeline c"),
+        ("done", "updated", "Pipeline orders"),
+        ("done", "status", "Connection warehouse"),
+    ]
+    assert at == [("pipelines", "PAUSED")] * 2
+    assert _row(api, "connections", "warehouse")["status"] == "DISABLED"
+    assert _left(api, found) == {}
+
+
+def test_a_new_connection_the_files_stop_is_stopped_before_a_pipeline_is_made_on_it(api, deployment, monkeypatch):  # noqa: F811
+    post, at = api.post, []
+
+    def seen(path, body):
+        if path == "pipelines":
+            at.append(_row(api, "connections", "lake")["status"])
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", seen)
+    found = [*documents(api), dataclasses.replace(LAKE, status="PAUSED"), _customers(api)]
+    assert _said(_apply(api, found)) == [
+        ("done", "created", "Connection lake"),
+        ("done", "created", "Pipeline customers"),
+    ]
+    assert at == ["PAUSED"]
+
+
+def test_a_new_connection_that_could_not_be_stopped_says_so_and_takes_no_pipeline(api, deployment, monkeypatch):  # noqa: F811
+    post = api.post
+
+    def refusing(path, body):
+        if path.endswith("/pause"):
+            raise ApiError("refused", 403, "Missing permission: connections:operate")
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", refusing)
+    found = [*documents(api), dataclasses.replace(LAKE, status="PAUSED"), _customers(api)]
+    outcomes = _apply(api, found)
+    assert [(o.result, o.name) for o in outcomes] == [("failed", "lake"), ("skipped", "customers")]
+    assert outcomes[0].detail == (
+        "it was made, and is active where it was to be paused: Missing permission: connections:operate"
+    )
+
+
+def _lost_delete(api, monkeypatch, *, done: bool, status=None):
+    # The delete whose answer never came: done on the server, or not.
+    delete = api.delete
+
+    def lost(path):
+        if done:
+            delete(path)
+        raise ApiError("Could not reach it: timed out", status)
+
+    monkeypatch.setattr(api, "delete", lost)
+
+
+@pytest.mark.parametrize("status", [None, 504])
+def test_a_replacement_whose_delete_was_not_answered_is_made_once_it_is_gone(api, deployment, monkeypatch, status):  # noqa: F811
+    # Taken for a failure, the pipeline was gone and nothing was made in its place.
+    _lost_delete(api, monkeypatch, done=True, status=status)
+    waited = []
+    found = _edit(documents(api), "Pipeline", "orders", stream="orders_v2")
+    assert _said(_apply(api, found, replace=True, wait=waited.append)) == [("done", "replaced", "Pipeline orders")]
+    assert waited == [15]
+    assert _row(api, "pipelines", "orders")["stream"] == "orders_v2"
+
+
+def test_a_delete_that_was_not_done_replaces_nothing(api, deployment, monkeypatch):  # noqa: F811
+    _lost_delete(api, monkeypatch, done=False)
+    waited = []
+    found = _edit(documents(api), "Pipeline", "orders", stream="orders_v2")
+    (outcome,) = _apply(api, found, replace=True, wait=waited.append)
+    assert (outcome.result, outcome.detail, len(waited)) == ("failed", "Could not reach it: timed out", 4)
+    assert _row(api, "pipelines", "orders")["stream"] == "orders"
+
+
+def test_a_replacement_whose_making_was_not_answered_says_it_may_be_there(api, deployment, monkeypatch):  # noqa: F811
+    post = api.post
+
+    def lost(path, body):
+        if path == "pipelines":
+            raise ApiError("Could not reach it: timed out")
+        return post(path, body)
+
+    monkeypatch.setattr(api, "post", lost)
+    (outcome,) = _apply(api, _edit(documents(api), "Pipeline", "orders", stream="orders_v2"), replace=True)
+    assert outcome.result == "failed" and "run apply again, which makes it if it did not" in outcome.detail
+
+
+def test_a_new_pipeline_on_an_unmanaged_one_s_table_is_told_how_to_take_its_place(api, deployment):  # noqa: F811
+    # --prune deletes last, so it never cleared the way: the plan was in error on every apply.
+    found = [d for d in documents(api) if d.name != "refunds"]
+    new = Document("Pipeline", "refunds, daily", _of_spec(api, "refunds"))
+    planned = plan.build([*found, new], api, EVERY)
+    (errors,) = (c.errors for c in planned.changes if c.name == new.name)
+    assert [e for e in errors if "previously" in e] == [
+        "refunds, which no file has, writes the same table. To put this pipeline in its place, write "
+        "previously: refunds in its document and pass --replace"
+    ]
+    # As told, it takes its place.
+    spec = {**new.spec, "stream": "refunds_v2", "acknowledged_data_loss": []}
+    took = dataclasses.replace(new, previously="refunds", status="DISABLED", spec=spec)
+    assert _said(_apply(api, [*found, took], replace=True)) == [("done", "replaced", "Pipeline refunds, daily")]

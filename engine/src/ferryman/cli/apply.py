@@ -31,6 +31,8 @@ _SAME = {"PAUSED": "pause", "DISABLED": "disable"}
 _PATHS = {"Connection": "connections", "Pipeline": "pipelines"}
 # How many times a pipeline just made is tried to be stopped, when told to wait.
 _TRIES = 4
+# How long between looks at whether a delete whose answer was lost was done.
+_DELETE_WAIT_SECONDS = 15
 _ENDS = ("source", "destination")
 # What a pipeline's edit never sends: its name goes by itself, and the rest is not an edit's.
 _NOT_SENT = {"name", "status", "acknowledged_data_loss", *_ENDS, "stream", "target_config"}
@@ -124,11 +126,20 @@ def run(
     report: Callable[[Outcome], Any] | None = None,
 ) -> list[Outcome]:
     going = _Run(api, report)
-    # Connections first: pipelines are made on them. One the files take out of disabled is taken
+    # Before anything else, the connections the files stop: left active until the statuses are set,
+    # their pipelines would run while they are changed. Paused, one takes the changes and new
+    # pipelines; one that is to be disabled is disabled with the statuses.
+    for change, work in _of(planned, "Connection"):
+        if work.document is None or work.found is None:
+            continue
+        if any(d.setting == "status" and d.old == "ACTIVE" for d in change.differences):
+            act = partial(_status, api, "Connection", work.found[1]["id"], "ACTIVE", "PAUSED")
+            going.attempt("Connection", work.document.name, "status", act)
+    # Then connections: pipelines are made on them. One the files take out of disabled is taken
     # out here, since nothing is made on a disabled one; every other status is set at the end.
     for change, work in _of(planned, "Connection"):
         document = work.document
-        if document is None:
+        if document is None or ("Connection", document.name) in going.stopped:
             continue
         if change.action in ("create", "update", "rename"):
             act = partial(_connection, api, change, work, environ, options, wait)
@@ -330,7 +341,16 @@ def _connection(
         _checked(
             api, {key: body[key] for key in ("connector", "roles", "config", "cloud_credential_id")}, wait, outcome
         )
-        api.post("connections", body)
+        made = api.post("connections", body)
+        if document.status in ("PAUSED", "DISABLED"):
+            # A new connection is active, and so are the pipelines about to be made on it.
+            try:
+                _status(api, "Connection", made["id"], "ACTIVE", "PAUSED", outcome)
+            except ApiError as exc:
+                raise _Stopped(
+                    FAILED,
+                    f"it was made, and is active where it was to be {document.status.lower()}: {exc.detail or exc}",
+                ) from None
         return
     if work.found is None:
         return
@@ -460,13 +480,15 @@ def _made(
                         "it is not deleted: made again it would be active, and it could not be "
                         f"{wanted.lower()} again ({said})",
                     ) from None
-            _warned(api.delete(f"pipelines/{work.found[1]['id']}"), outcome)
+            _deleted(api, work.found[1]["id"], wait, outcome)
     try:
         made = api.post("pipelines", body)
     except ApiError as exc:
         if change.action != "replace":
             raise
         said = exc.detail or str(exc)
+        if _unanswered(exc):
+            said += ". The API may have made it all the same: run apply again, which makes it if it did not"
         raise _Stopped(FAILED, f"it was deleted and could not be made again: {said}") from None
     if wanted == "ACTIVE":
         return
@@ -488,6 +510,31 @@ def _made(
     raise _Stopped(
         FAILED, f"it was made, and is active where it was to be {wanted.lower()}: {refused.detail or refused}"
     )
+
+
+def _unanswered(exc: ApiError) -> bool:
+    # Nothing said the request was refused: the connection was lost, or a proxy gave up on it.
+    return exc.status is None or exc.status >= 500
+
+
+def _deleted(api: Api, row_id: str, wait: Callable[[float], Any], outcome: Outcome) -> None:
+    try:
+        _warned(api.delete(f"pipelines/{row_id}"), outcome)
+        return
+    except ApiError as exc:
+        if not _unanswered(exc):
+            raise
+        lost = exc
+    # The delete drops a table and may still be at it. Taken for refused, it would leave the
+    # pipeline deleted and nothing made in its place.
+    for _ in range(_TRIES):
+        wait(_DELETE_WAIT_SECONDS)
+        try:
+            api.get(f"pipelines/{row_id}")
+        except ApiError as exc:
+            if exc.status == 404:
+                return
+    raise lost
 
 
 def _still_passes(api: Api, body: dict, row_id: str, document: Document) -> None:
