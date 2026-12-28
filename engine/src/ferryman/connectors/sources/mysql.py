@@ -393,6 +393,8 @@ class MySqlSource(BaseSource):
         "The binary log not compressed: binlog_transaction_compression (MySQL) and log_bin_compress (MariaDB) off.",
         "A source user with REPLICATION SLAVE and REPLICATION CLIENT: GRANT REPLICATION SLAVE, "
         "REPLICATION CLIENT ON *.* TO [user].",
+        "No foreign key on the table with CASCADE or SET NULL: the binary log doesn't hold the changes it makes, "
+        "except on MySQL 9.6 and later with innodb_native_foreign_keys off.",
         "The binary log kept longer than the pipeline's longest gap between runs "
         "(binlog_expire_logs_seconds): a run that finds its place gone reads the whole table again.",
     ]
