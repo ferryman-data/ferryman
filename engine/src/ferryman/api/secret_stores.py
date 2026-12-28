@@ -73,9 +73,13 @@ def connections_using(db: Session, tenant_id: uuid.UUID) -> dict[uuid.UUID, list
     return using
 
 
-def _serialize(db: Session, row: SecretStore, using: dict[uuid.UUID, list[str]] | None = None) -> dict:
+def _named_for(db: Session, actor: Principal) -> dict[uuid.UUID, list[str]]:
+    # connections_using, for who may see connections at all: their names are no part of a store.
+    return connections_using(db, actor.tenant_id) if "connections:view" in actor.permissions else {}
+
+
+def _serialize(db: Session, row: SecretStore, using: dict[uuid.UUID, list[str]]) -> dict:
     credential = db.get(CloudCredential, row.cloud_credential_id) if row.cloud_credential_id else None
-    using = connections_using(db, row.tenant_id) if using is None else using
     return {
         "id": row.id,
         "name": row.name,
@@ -97,13 +101,13 @@ def _rows(db: Session, tenant_id: uuid.UUID) -> list[SecretStore]:
     return list(db.scalars(select(SecretStore).where(SecretStore.tenant_id == tenant_id).order_by(SecretStore.name)))
 
 
-def list_stores(db: Session, tenant_id: uuid.UUID) -> list[dict]:
-    using = connections_using(db, tenant_id)
-    return [_serialize(db, row, using) for row in _rows(db, tenant_id)]
+def list_stores(db: Session, actor: Principal) -> list[dict]:
+    using = _named_for(db, actor)
+    return [_serialize(db, row, using) for row in _rows(db, actor.tenant_id)]
 
 
-def get_store(db: Session, tenant_id: uuid.UUID, store_id: uuid.UUID) -> dict:
-    return _serialize(db, _store(db, tenant_id, store_id))
+def get_store(db: Session, actor: Principal, store_id: uuid.UUID) -> dict:
+    return _serialize(db, _store(db, actor.tenant_id, store_id), _named_for(db, actor))
 
 
 def access_team_options(db: Session, tenant_id: uuid.UUID) -> list[dict]:
@@ -131,7 +135,7 @@ def create_store(db: Session, actor: Principal, body: SecretStoreCreate) -> dict
     )
     db.add(row)
     _commit_unique(db)
-    return _serialize(db, row)
+    return _serialize(db, row, _named_for(db, actor))
 
 
 def update_store(db: Session, actor: Principal, store_id: uuid.UUID, body: SecretStoreUpdate) -> dict:
@@ -165,17 +169,18 @@ def update_store(db: Session, actor: Principal, store_id: uuid.UUID, body: Secre
     row.settings, row.allowed_names, row.sign_in, row.access_teams = settings, allowed_names, sign_in, access_teams
     row.cloud_credential_id = credential.id if credential else None
     _commit_unique(db)
-    return _serialize(db, row)
+    return _serialize(db, row, _named_for(db, actor))
 
 
-def delete_store(db: Session, tenant_id: uuid.UUID, store_id: uuid.UUID) -> str:
+def delete_store(db: Session, actor: Principal, store_id: uuid.UUID) -> str:
     # Locked, as a connection's save locks the store it names: one of the two sees the other.
-    row = _store(db, tenant_id, store_id, lock=True)
-    in_use = connections_using(db, tenant_id).get(row.id)
-    if in_use:
+    row = _store(db, actor.tenant_id, store_id, lock=True)
+    if connections_using(db, actor.tenant_id).get(row.id):
+        named = _named_for(db, actor).get(row.id)
+        which = f": {', '.join(named)}" if named else ""
         raise HTTPException(
             status_code=409,
-            detail=f"Connections read a secret from it: {', '.join(in_use)}. Give them another secret first.",
+            detail=f"Connections read a secret from it{which}. Give them another secret first.",
         )
     name = row.name
     db.delete(row)

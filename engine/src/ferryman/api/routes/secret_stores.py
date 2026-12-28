@@ -23,7 +23,7 @@ router = APIRouter()
 
 @router.get("/secret-stores", response_model=list[SecretStoreOut])
 def list_stores(actor: Principal = Depends(require("secret_stores:view")), db: Session = Depends(get_session)):
-    return svc.list_stores(db, actor.tenant_id)
+    return svc.list_stores(db, actor)
 
 
 # Before /secret-stores/{store_id}, which would read "access-teams" as an id.
@@ -47,7 +47,7 @@ def get_store(
     actor: Principal = Depends(require("secret_stores:view")),
     db: Session = Depends(get_session),
 ):
-    return svc.get_store(db, actor.tenant_id, store_id)
+    return svc.get_store(db, actor, store_id)
 
 
 @router.post("/secret-stores", response_model=SecretStoreOut, status_code=201)
@@ -79,7 +79,7 @@ def delete_store(
     actor: Principal = Depends(require("secret_stores:delete")),
     db: Session = Depends(get_session),
 ):
-    name = svc.delete_store(db, actor.tenant_id, store_id)
+    name = svc.delete_store(db, actor, store_id)
     audit.record(db, actor, "secret_store.delete", "secret_store", store_id, name)
     return Response(status_code=204)
 
