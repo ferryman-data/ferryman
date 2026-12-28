@@ -299,3 +299,14 @@ def test_a_description_longer_than_its_column_is_refused(client, user):
     # It was a 500 on Postgres, whose column holds 255 characters.
     login(client, user)
     assert _role(client, description="x" * 256).status_code == 422
+
+
+def test_a_role_given_by_its_id_in_capitals_is_the_same_role(client, user):
+    # Stored as typed, it was counted for no role: the role could be deleted under its user.
+    login(client, user)
+    role = _role(client).json()["id"]
+    made = client.post("/users", json={"email": "c@x.com", "password": "pw-12345678", "role": role.upper()}).json()
+    assert made["role"] == role
+    other = client.post("/users", json={"email": "d@x.com", "password": "pw-12345678"}).json()
+    assert client.put(f"/users/{other['id']}/role", json={"role": role.upper()}).json()["role"] == role
+    assert client.delete(f"/roles/{role}").status_code == 409

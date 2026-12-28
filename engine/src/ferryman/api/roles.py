@@ -1,7 +1,7 @@
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import cast
+from typing import Any, cast
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
@@ -45,12 +45,12 @@ def _info(row: Role) -> RoleInfo:
     return RoleInfo(str(row.id), row.name, row.description, frozenset(row.permissions), False)
 
 
-def _row(db: Session, tenant_id: uuid.UUID, key: str) -> Role | None:
+def _row(db: Session, tenant_id: uuid.UUID, key: str, *, lock: Any = None) -> Role | None:
     try:
         role_id = uuid.UUID(key)
     except ValueError:
         return None
-    row = db.get(Role, role_id)
+    row = db.get(Role, role_id, with_for_update=lock, populate_existing=lock is not None)
     return row if row is not None and row.tenant_id == tenant_id else None
 
 
@@ -74,9 +74,13 @@ def role_name(db: Session, user: User) -> str:
 
 
 def role_for_grant(db: Session, actor: User, key: str) -> RoleInfo:
+    # What a user is given is the answer's `key`, not the one asked with: an id can be written in
+    # capitals, and a role is counted and found by the one way it is stored.
+    # Under a shared lock on the role to the commit: a delete waits for it, then counts this user.
+    row = _row(db, actor.tenant_id, key, lock={"read": True})
     # Nobody hands out more than they hold: otherwise a user who may create users makes an
     # administrator of themselves.
-    info = find_role(db, actor.tenant_id, key)
+    info = _builtin(key) or (_info(row) if row is not None else None)
     if info is None:
         raise HTTPException(status_code=400, detail=f"Unknown role: {key}")
     _only_what_you_hold(db, actor, info.permissions)
@@ -161,9 +165,11 @@ def create_role(db: Session, actor: User, payload: RoleCreate) -> dict:
 
 
 def _editable(db: Session, actor: User, key: str) -> Role:
+    # Locked, so whoever is being given this role has it, or is refused it, before it is counted
+    # or changed.
     if key in _BUILTIN:
         raise HTTPException(status_code=409, detail="Built-in roles can't be changed")
-    row = _row(db, actor.tenant_id, key)
+    row = _row(db, actor.tenant_id, key, lock=True)
     if row is None:
         raise HTTPException(status_code=404, detail="Role not found")
     # A role more powerful than yours is not yours to rewrite or remove.

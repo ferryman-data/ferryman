@@ -64,13 +64,13 @@ def list_users(db: Session, tenant_id: uuid.UUID) -> list[dict]:
 
 
 def create_user(db: Session, actor: User, payload: UserCreate) -> dict:
-    roles.role_for_grant(db, actor, payload.role)
+    role = roles.role_for_grant(db, actor, payload.role)
     row = User(
         id=uuid.uuid4(),
         tenant_id=actor.tenant_id,
         email=payload.email,
         password_hash=hash_password(payload.password),
-        role=payload.role,
+        role=role.key,
     )
     db.add(row)
     with conflict(db, "A user with this email already exists"):
@@ -109,8 +109,7 @@ def set_role(db: Session, actor: User, user_id: uuid.UUID, payload: RoleChange) 
     if row.id == actor.id:
         raise HTTPException(status_code=409, detail="You cannot change your own role")
     _not_more_powerful(db, actor, row)
-    roles.role_for_grant(db, actor, payload.role)
-    row.role = payload.role
+    row.role = roles.role_for_grant(db, actor, payload.role).key
     db.commit()
     db.refresh(row)
     return _serialize(db, row)
