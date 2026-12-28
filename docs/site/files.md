@@ -85,7 +85,7 @@ Plan: 0 to create, 2 to update, 0 to replace, 0 to rename, 0 to change status; 1
 | `create` | The files have it and the deployment does not. |
 | `update` | Both have it and a setting differs. The plan lists each setting, as it is now and as the file has it. |
 | `replace` | A pipeline differs in a setting that can't be edited, so it would be deleted, created again, and would start from the beginning. See the list below. |
-| `rename` | Only its name differs. The document gives the old name as `previously: <old name>`, beside `name`. Without `previously`, the new name is a new object and the old one is unmanaged. |
+| `rename` | Only its name differs. The document gives the old name as `previously: <old name>`, beside `name`. Without `previously`, the new name is a new object and the old one is unmanaged. A new pipeline can't write the table of an unmanaged one: the plan has an error that says so. To put it in the unmanaged pipeline's place, name that pipeline in `previously` and pass `--replace`. |
 | `status` | Only its status differs. A document with no `status` leaves the object's status as it is. |
 | `unmanaged` | The deployment has it and no file does. It is left alone. |
 | `unchanged` | Counted, and listed with `--verbose`. |
@@ -181,9 +181,10 @@ Once the connections are done, `apply` plans the pipelines again. A pipeline on 
 
 ### Statuses
 
-`apply` sets statuses after the pipelines, so it creates a connection's pipelines before it pauses or disables that connection.
+`apply` sets the final statuses after the pipelines, because a pipeline can't be created on a disabled connection.
 
-- **Order.** `apply` first pauses or disables everything that the files pause or disable. Only then does it make anything active.
+- **A connection that the files pause or disable** is paused before anything else changes, so none of its pipelines start while `apply` works. A new one is paused as soon as it is created.
+- **Order.** Once the pipelines are done, `apply` pauses or disables everything that the files pause or disable. Only then does it make anything active.
 - **A new pipeline** whose document pauses or disables it gets that status as it is created.
 - **Waiting.** When `apply` pauses or disables a pipeline it has just created and the API tells it to wait, it waits and tries again, up to four times. Apart from the connection check, this is the only place where `apply` waits.
 - **Two-step changes.** Sometimes the API takes two steps, such as from disabled to paused (enabled, then paused). If the second step fails, the outcome says where the object was left.
@@ -290,7 +291,8 @@ A change made in the app shows in the next `plan` as a difference, and the next 
 `export` writes one document per file. A file you write yourself can hold several, separated by `---`. Files may be in any directories under the one you name, except hidden ones. A few rules apply to the YAML:
 
 - Only `true` and `false` are booleans (a column may be named `no`).
-- A date stays text, exactly as written.
+- A date or a time stays text, exactly as written (`14:30`).
+- A number is one written in plain digits, with a sign or a decimal point if it has one. Anything else that YAML may take for a number (`010`, `1_000`, `0x1F`, `1e3`) is text.
 - A mapping can't repeat a key. A file that writes the same key twice is refused.
 - YAML's merge key (`<<`) is not read.
 

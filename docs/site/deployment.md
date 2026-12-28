@@ -55,7 +55,7 @@ FERRYMAN_PUBLIC_URL=https://ferryman.example.com
 | `FERRYMAN_PUBLIC_URL` | Optional. Where people open the web app, so alerts link to their pipeline. |
 | `FERRYMAN_HTTP_PORT` | Optional. The port on `127.0.0.1` where the web image is published. The default is `8080`. |
 
-For the first start, add the sign-ins of the first users to `.env` too. After the migration, the stack uses them to create one organization and its admin:
+For the first start, add the sign-ins of the first users to `.env` too. After the migration, the stack uses them to create one organization and its admin. A password needs at least 8 characters:
 
 ```bash
 FERRYMAN_SEED_EMAIL=admin@example.com

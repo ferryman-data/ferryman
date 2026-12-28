@@ -49,7 +49,7 @@ export FERRYMAN_API_SESSION_SECRET=any-private-random-string
 export FERRYMAN_API_SESSION_HTTPS_ONLY=false   # plain http locally
 ```
 
-Create the schema and the first users. The seed script has no default credentials, and it exits unless you set the admin's email and password. The member's two variables are optional. Leave both out to create the admin alone.
+Create the schema and the first users. The seed script has no default credentials, and it exits unless you set the admin's email and password. A password needs at least 8 characters. The member's two variables are optional. Leave both out to create the admin alone.
 
 ```bash
 uv run alembic upgrade head

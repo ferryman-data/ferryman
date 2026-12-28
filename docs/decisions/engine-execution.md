@@ -572,3 +572,7 @@ The lease was counted from the start of the pass, so the last deliveries of a sl
 **Figures.**
 Retention kept a pipeline's latest run and latest checkpoint, but not its latest success. With that gone, an SLA was measured from the day the pipeline was made, and alerted.
 The oldest-queued metric and the Processes page counted a retry's backoff as time spent waiting for a worker. Both now count from the later of `queued_at` and `scheduled_for` (`run_limits.waiting_since`), as the queue-wait chart already did.
+
+## A pipeline resumed while a job run still owes its step (2026-12-28)
+
+`jobs.still_runs` looked at a pipeline's latest run for the job run it was a step of. A pipeline paused before its step's first attempt has no such run: taken out of the job, scheduled and resumed, it ran on its own schedule while the job run still owed its step. `jobs.still_run` asks the job runs that are going, in one query for all the pipelines a pass looks at.

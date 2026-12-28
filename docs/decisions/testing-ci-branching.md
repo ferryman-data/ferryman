@@ -755,3 +755,7 @@ Issue #106, from the 2026-10-27 audit.
 - **Checked:** a script compared each page's headings, links, code literals, numbers, code blocks and figures with the page before; `npm run build` in `docs/site` passes, anchors included. The facts were not audited against the code again, beyond the sentences whose meaning had to be settled there.
 - **Not touched:** these decision records, which keep what was written, and `docs/superpowers/specs/`, dated designs nobody reads as a guide.
 - **The rule** is one line under "The guide" in `CLAUDE.md`. The guide had none for its prose, and its voice had followed these records' compressed one.
+
+## The SQL Server access checks run in CI (2026-12-28)
+
+`tests/connectors/test_access_checks_sqlserver.py` was in no job: the `engine` job skips it for want of the driver, and `azure-sql` didn't name it. It is in that job's list, and in the command in `engine/CLAUDE.md`.

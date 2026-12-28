@@ -349,6 +349,8 @@ Every destination takes the same write modes and delete handling. The sections a
 - Ferryman creates the table if it is missing, adds columns that the source gains and widens compatible column types. It never drops columns. It can write into a table that already exists.
 - Names are limited to Postgres's 63 bytes. A source table with a longer name needs a destination table name of its own.
 - Leave a source column with a longer name out of the columns copied. Otherwise the run stops as a configuration error that names the column.
+- In a table that existed before the pipeline, the run stops as a configuration error if the pipeline copies a generated column, or a `GENERATED ALWAYS AS IDENTITY` column that isn't part of the key. The database won't take the source's values there.
+- PostgreSQL doesn't let a column change its type while a view uses it. If the source widens such a column, the run stops as a configuration error that says so. Drop the view, run the pipeline, and create the view again.
 
 ### Writing to SQL Server
 
@@ -372,7 +374,13 @@ Ferryman creates the schema and the table if they are missing, adds and widens c
 | `numeric` without precision | `decimal(38,18)` |
 | JSON, arrays and types SQL Server has no match for (`interval`, `inet`, enums) | text |
 
-A text key column is `nvarchar(450)` with a binary collation, so `abc` and `ABC` are two keys, as at the source.
+A text key column is `nvarchar(450)` with a binary collation, so `abc` and `ABC` are two keys, as at the source. A table that existed before the pipeline keeps the collation of its key. If that collation ignores case or accents, and two source rows have keys that differ only in that way, the run stops as a configuration error, because one row would overwrite the other.
+
+**Identity columns**
+
+- A table that existed before the pipeline can have an `IDENTITY` column as its key. Ferryman writes the source's values into it.
+- An `IDENTITY` column that the source doesn't have is left to the database.
+- If the pipeline copies an `IDENTITY` column that isn't part of the key, the run stops as a configuration error, because SQL Server never lets an update change one.
 
 **How a run writes**
 
@@ -657,7 +665,8 @@ On the source server, you need:
 - `wal_level = logical` (changing it needs a restart).
 - The `wal2json` output plugin installed, version 2.6 or later. Ferryman asks it for `numeric-data-types-as-string`, an option that version 2.5 refuses. Ubuntu 24.04's own package is 2.5, so install the package from the PostgreSQL project's repository (`apt.postgresql.org`) there.
 - From Postgres 16.15, `wal2json` listed in `output_plugin_libraries`.
-- A source user with the `REPLICATION` attribute.
+- A source user with the `REPLICATION` attribute. On Amazon RDS, make the user a member of the `rds_replication` role instead.
+- A connection to the primary server. Ferryman can't read changes from a read replica.
 
 The table has to be one whose changes the server logs in full:
 
@@ -684,6 +693,7 @@ On the source server (MySQL 8.0.14 or later, or MariaDB 10.5 or later), you need
   GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'ferryman'@'%'
   ```
 - A table, not a view.
+- No foreign key on the table that changes its rows by itself, which means `ON DELETE` or `ON UPDATE` with `CASCADE` or `SET NULL`. Before MySQL 9.6, and on MariaDB, the server doesn't write those changes to the binary log. Read such a table with `FULL_LOAD`, or make the foreign key `RESTRICT`.
 - The binary log kept for longer than the pipeline's longest gap between runs (`binlog_expire_logs_seconds` on MySQL, and on MariaDB that or `expire_logs_days`).
 
 The wizard shows this list when you pick CDC. Its pre-flight check verifies the settings and the grants against the live source, and every run checks them again. Ferryman changes nothing on the source.
@@ -695,6 +705,7 @@ How a pipeline reads:
 - A run's place is a log file and a position in it, saved only at the end of a whole transaction. A transaction is read whole or not at all, and a transaction that was rolled back isn't read.
 - A run reads the table whole again when its place is gone. That happens when the log file was purged, the log was reset, or the connection now reaches another server (a replica promoted in the old one's place). Under `HARD_DELETE` or `SOFT_DELETE`, the rows that the table no longer has are removed or marked at that point.
 - An update that changes a row's key deletes the row under the old key and writes it under the new one. A `TRUNCATE` of the table is read as a truncate.
+- Some statements replace the table's rows without logging them: renaming another table into its place, dropping and creating it again, and dropping, emptying or exchanging a partition. After one of these, the run reads the table whole again.
 - Reading the log holds nothing on the server. There is no replication slot, and a pipeline that stops running doesn't keep log files from being purged.
 
 Changes that fail a run as a configuration error:

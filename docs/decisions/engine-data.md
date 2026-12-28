@@ -1586,3 +1586,48 @@ From the review of the whole codebase (2026-12-24). Each was shown by a test tha
 - **A Delta folder named `orders#old` or `orders?old` on Blob Storage opened `orders`,** another table, since the name went into delta-rs's URL as it was. It is percent-encoded (`blob.delta_uri`). A name that is itself percent-encoded is refused: raw it is decoded to another folder, and encoded again it isn't found (deltalake 1.6.6 on Azurite 3.37.0).
 - **A Delta rebuild turned a timestamp into a number.** `_converts` asks whether every value survives the cast there and back, and pyarrow casts a timestamp to `int64` and back as microseconds since 1970, a date as days. A date or time and a number are now never converted in place: the old column is kept and the new one filled from the source.
 - **The environment reached S3's Delta reads by names we didn't know.** Measured on deltalake 1.6.6 against a local server: a session token is also taken from `AWS_TOKEN`, `SESSION_TOKEN` and `TOKEN`, in any case, and sent with a connection's own key, so a deployment's unrelated `TOKEN` went to Amazon; `AWS_ENDPOINT_URL_S3` sent signed reads to another server over the `aws_endpoint` we set; `SKIP_SIGNATURE` left them unsigned. The tokens are refused by name, since an empty one set in the options is sent as an empty header; the other two are set. Azure's options took none of the bare names.
+
+## Rows the destinations and sources lost, refused or read wrongly (2026-12-28)
+
+From the review of the whole code base (2026-12-24). Each was shown by a test or a probe that fails on the code before it, unless it says otherwise.
+
+**SQL Server destination.**
+
+- **Keys that differ only in case were one row.** A table made before the pipeline keeps its key's collation, usually a case-insensitive one, and the merge joins with it: `abc` overwrote `ABC` and the run succeeded. The run now stops (`_refuse_keys_taken_for_one`). Changing the collation for the owner was rejected: other queries on the table depend on it. Trailing spaces are left as one key, since `=` ignores them under every collation, the binary one of our own tables included; the limits page says so.
+- **Two columns, `Name` and `name`,** copied from a source that tells them apart failed as SQL Server's own duplicate-column error, retried. It is a `CONFIG_ERROR` naming both.
+- **An `IDENTITY` column** in such a table failed every write. As the key it is written with `IDENTITY_INSERT`. As any other copied column it is refused, since no `UPDATE` can change one. One the source lacks is left to the table.
+- **A column the table spells in another case** (`Name` for the source's `name`) was added a second time, which a case-insensitive database refuses. It is that column.
+- **A disabled unique index** counted as the key's index, so no usable one was made.
+
+**PostgreSQL destination.**
+
+- A generated column, or a `GENERATED ALWAYS` identity, copied into a table made before the pipeline failed with the server's error, retried. The key's identity is written with `OVERRIDING SYSTEM VALUE`, which an upsert takes; its `UPDATE` never names the key. The rest are refused in our words.
+- Widening a column that a view uses is refused by the server. Dropping and making the view again was rejected: its grants and its owner would be ours to restore.
+- An upsert into a partitioned table failed on `xmax`, which counted the inserted rows and which a partitioned table's `RETURNING` doesn't give.
+- The connection sets `client_encoding = UTF8`: a database in another encoding made COPY write the wrong characters.
+- Bytes inside a JSON value were written as Python's own form of them. They are `\x` and hex, as PostgreSQL writes a `bytea`.
+
+**SQL Server source.**
+
+- Every schema whose name starts with `db_` was hidden, one of yours included. Only the fixed roles' schemas are (ids 16384 to 16399).
+- A `datetime` keeps thirds of a hundredth of a second, and the driver gives them in whole milliseconds: `.0066667` arrives as `.007`, a mark past the very row it was read from. The mark is cast to `datetime` again.
+- `SELECT *` leaves out `HIDDEN` columns, which the column list named: columns are selected by name.
+
+**MySQL source.**
+
+- **A `FLOAT` came back as six digits,** another number than the table holds, and as a watermark it skipped or repeated rows. `(col + 0e0)` gives the double, and the value is the nearest float's.
+- **A capped read's row comparison** made MySQL walk the index from its start on every run. The mark is written a step for each column.
+- **A read that stopped early** waited for the rest of the table, which the driver reads before it closes a cursor. Its connection is ended instead.
+- A `%` in a table's or a column's name broke the statement.
+
+**Files, Delta tables and Cosmos DB.**
+
+- **A store that failed for a moment** (a timeout, a 503) while a Delta table was read or written came back as a `DeltaError`, so a `CONFIG_ERROR`, and the pipeline stayed stopped. It is a `ConnectionError`, retried. delta-rs gives no type for it, so it is told by its text.
+- Dropping a Delta table deletes `_delta_log` last. Interrupted in another order, it left a table whose log names files that are gone.
+- A source column named as our ranking column (`_rank`) broke the sort of a Delta table's changes, and a rebuild's kept name could be one an incoming column has.
+- A CSV value over 128 KB was refused by Python's reader. The limit is 64 Mi characters: a limit there must be, or one unclosed quotation mark reads a whole file into memory.
+- Cosmos DB's 404 with substatus 1002 or 1013 means "not yet here", not "gone", and is retried.
+- Half a character (a lone surrogate) and a date past 9999 failed with Python's error, the value in it. Both name the place and never the value.
+- A name only the deployment's HTTPS proxy can resolve was refused by `check_endpoint`. It is left to the proxy, which is the one that connects. The metadata addresses on IPv6 (`fd00:ec2::23`, `fd20:ce::254`) are refused as the IPv4 one is.
+
+**Not verified:** Snowflake, which shares the bytes-in-JSON form (`\x…`), and every managed service.

@@ -321,3 +321,14 @@ From the review of the whole code base (2026-12-24).
 - **`proxy_read_timeout 300s`.** The default of 60 seconds ended a request that waits on a database of yours (a delete that drops a table, a connection check) with a 504 while the API was still working on it.
 - **The sign-on callback's error log is `emerg`.** Its access log was already off, but a request nginx failed to pass on was written to the error log whole, the provider's one-time code in it.
 - `web/check-image.sh` checks all three against the built image.
+
+## An address the web container keeps, and a liveness probe that waits (2026-12-28)
+
+From the review of the whole code base (2026-12-24). Each was shown by a test or a probe that fails on the code before it, unless it says otherwise.
+
+- **Addresses.** The compose files give the web container a fixed address, and Docker gave the same one to whichever container started first: with 12 workers the web container failed with "Address already in use". The network's `ip_range` is now its upper half, and the fixed address is in the lower. `gateway` is set too, because Docker takes the range's first address for it otherwise, and the guide names the gateway.
+- **`pg_isready -h 127.0.0.1`.** On a first start, Postgres's image runs a temporary server on the socket alone while it initializes. The check passed there, and the migration met a server that was shutting down.
+- **The chart's liveness probe** had Kubernetes' default of 1 second, which a busy worker misses. It is 10.
+- **A release queued behind another was dropped.** A concurrency group keeps one waiting run and cancels the one before it, so two merges during a release lost the first's. `queue: max` keeps up to 100 ([GitHub's changelog, 2026-05-07](https://github.blog/changelog/2026-05-07-github-actions-concurrency-groups-now-allow-larger-queues)). actionlint 1.7.12 doesn't know the key, so `ci.yml` ignores that one message.
+
+**Checked here:** both compose files parse, and a probe network with 12 workers kept the address, which it lost without the range. The chart was not installed here, and the workflow has not run.

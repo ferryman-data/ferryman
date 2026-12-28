@@ -51,6 +51,7 @@ This page lists what Ferryman doesn't do, and where it behaves in a way you migh
   - A `.json.gz`, a `.zip` or a file in any other compression (`.bz2`, `.zst`) is skipped without an error, like any file that isn't data.
   - A gzip file named `.csv`, or a file stored plain with a `Content-Encoding` of gzip, fails as unreadable CSV.
   - Parquet's own compression is read.
+- One value in a CSV file may be up to about 67 million characters.
 - The worker holds a Parquet file's largest row group in memory, and up to 64 MiB of files fetched ahead.
 - The wizard's folder picker lists one level at a time, up to 5,000 folders and files. Past that number it says so, and you can type the start of a name. The picker offers every folder, whether or not a pipeline can read what the folder holds.
 - Setting up a pipeline samples the folder's first 5,000 names. A column that only newer files have therefore shows up at the first run, not in the wizard. If you pick a key from the sample and those newer files lack it, the first run fails.
@@ -80,6 +81,7 @@ This page lists what Ferryman doesn't do, and where it behaves in a way you migh
   - a statement-logged change.
 
   After an XA transaction or a statement-logged change, you have to restart the pipeline from the beginning. Ferryman matches a statement by the table's name appearing in it, so a statement on a same-named table of another database stops the run too.
+- `CDC` can't read a table that a foreign key changes with `CASCADE` or `SET NULL`, except on MySQL 9.6 or later ([MySQL CDC prerequisites](./connectors.md#mysql-cdc-prerequisites)).
 - A `CDC` snapshot isn't one consistent read. Rows that change while the snapshot runs are corrected by the changes read after it, in the same run.
 - A JSON document read by `CDC` is written again from the log's binary form. Its text can differ from a query's text (key order, spacing, a number's digits) while it holds the same document.
 - A `tinyint(1)` is copied as a number, not a boolean. An unsigned `bigint` is copied as `numeric(20,0)`.
@@ -112,6 +114,7 @@ This page lists what Ferryman doesn't do, and where it behaves in a way you migh
 
 - A text key value may be up to 450 characters, a binary key value up to 900 bytes, and the key as a whole up to 900 bytes. A row past those limits fails the run as a configuration error, because a value cut short could land on another row's key.
 - Keys that differ only in trailing spaces (`a` and `a `) are one key, because SQL Server compares them as equal. A row with one overwrites the row with the other.
+- Two source columns whose names differ only in case (`Name` and `name`) can't both be copied to a database whose collation ignores case. The run stops as a configuration error that names them.
 - JSON and arrays are stored as JSON text.
 - In a table that existed before the pipeline, Ferryman changes a `varchar` or `char` column to `nvarchar`, because `varchar` can't hold every character that a source can send.
   - A key column can't be altered and stays as it is. A run that reads a character the column can't store stops as a configuration error that names the column.
