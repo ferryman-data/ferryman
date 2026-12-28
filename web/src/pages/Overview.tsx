@@ -178,7 +178,11 @@ export default function Overview() {
     attention.length === 0 &&
     (!canPipelines || fetchedPipelines?.length === 0) &&
     (!canConnections || connections !== null)
-  const noConnections = connections?.length === 0
+  // A pipeline takes both ends, which one connection may be (`roles`). Null while unknown: not
+  // everyone may see connections.
+  const missing = connections
+    ? (['source', 'destination'] as const).filter((r) => !connections.some((c) => c.roles.includes(r)))
+    : null
 
   return (
     <div>
@@ -202,13 +206,15 @@ export default function Overview() {
           <h2>Nothing to monitor yet</h2>
           <p className="muted">
             A pipeline copies one table from a source connection to a destination.{' '}
-            {noConnections
-              ? 'Start by adding a source and a destination connection.'
-              : connections
-                ? 'Your connections are in place — create the first pipeline.'
-                : 'No pipeline has run yet.'}
+            {!missing
+              ? 'No pipeline has run yet.'
+              : missing.length === 2
+                ? 'Start by adding a source and a destination connection.'
+                : missing.length === 1
+                  ? `Next, add a ${missing[0]} connection.`
+                  : 'Your connections are in place — create the first pipeline.'}
           </p>
-          {noConnections ? (
+          {missing && missing.length > 0 ? (
             can('connections:create') ? (
               <Link to="/connections/new" className="btn">
                 Add a connection

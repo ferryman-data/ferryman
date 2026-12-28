@@ -31,12 +31,14 @@ import { PlusIcon } from '../components/ActionIcons'
 import TableScroll from '../components/TableScroll'
 
 // How a pipeline stands, as the Data flow page words it (`standing`): one rule for "failing" and
-// "running" on both.
+// "running" on both, and its connection's state counts as its own.
+const standingOf = (p: Pipeline) =>
+  standing({ status: p.status, last_run: p.last_run ?? null, held_by: p.held_by })
 const STANDINGS: Record<string, (p: Pipeline) => boolean> = {
-  failing: (p) => standing({ status: p.status, last_run: p.last_run ?? null }).tone === 'fail',
-  running: (p) => standing({ status: p.status, last_run: p.last_run ?? null }).tone === 'running',
-  paused: (p) => p.status === 'PAUSED',
-  disabled: (p) => p.status === 'DISABLED',
+  failing: (p) => standingOf(p).tone === 'fail',
+  running: (p) => standingOf(p).tone === 'running',
+  paused: (p) => standingOf(p).text === 'Paused',
+  disabled: (p) => standingOf(p).text === 'Disabled',
 }
 
 // When a pipeline last ran, for sorting; none for one that never has.

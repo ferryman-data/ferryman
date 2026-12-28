@@ -267,6 +267,29 @@ describe('Pipelines page', () => {
     await waitFor(() => expect(names()).toHaveLength(4))
   })
 
+  it('filters a pipeline its connection holds as the status its row shows', async () => {
+    const heldBy = (state: 'PAUSED' | 'DISABLED') => ({
+      connection_id: 'c1',
+      connection_name: 'Orders DB',
+      state,
+    })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([
+      pipeline({ id: 'a', name: 'held', held_by: heldBy('PAUSED') }),
+      pipeline({ id: 'b', name: 'stopped', held_by: heldBy('DISABLED') }),
+      pipeline({ id: 'c', name: 'going' }),
+    ])
+    render(
+      <MemoryRouter initialEntries={['/pipelines?status=paused']}>
+        <ToastProvider>
+          <Pipelines />
+        </ToastProvider>
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('held')).toBeInTheDocument()
+    expect(screen.queryByText('stopped')).toBeNull()
+    expect(screen.queryByText('going')).toBeNull()
+  })
+
   it('filters by source and by destination, together, each offering only its own side', async () => {
     // #639: one Connection filter matched either end, so "from the shop into the lake" could
     // not be asked.

@@ -126,7 +126,10 @@ describe('Overview metrics', () => {
   it('counts the connections in a card of their own, eight cards in all', async () => {
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [run()], total: 1 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([{ id: 'p1', name: 'Demo' } as Pipeline])
-    vi.spyOn(api, 'listConnections').mockResolvedValue([{ id: 'c1' }, { id: 'c2' }] as Connection[])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([
+      { id: 'c1', roles: ['source'] },
+      { id: 'c2', roles: ['destination'] },
+    ] as Connection[])
     render(<Overview />, { wrapper: MemoryRouter })
     await waitFor(() => expect(cell('Connections').querySelector('.n')).toHaveTextContent('2'))
     expect(cell('Connections').querySelector('.sub')).toHaveTextContent('configured')
@@ -337,11 +340,24 @@ describe('Overview metrics', () => {
     expect(document.querySelector('.metric-cards')).toBeNull()
   })
 
-  it('points at the first pipeline once a connection exists', async () => {
+  it('asks for the connection still missing before a pipeline', async () => {
     vi.spyOn(api, 'runCounts').mockResolvedValue(noRuns)
     vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
     vi.spyOn(api, 'listPipelines').mockResolvedValue([])
-    vi.spyOn(api, 'listConnections').mockResolvedValue([{ id: 'c1' } as Connection])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([{ id: 'c1', roles: ['source'] } as Connection])
+    render(<Overview />, { wrapper: MemoryRouter })
+    expect(await screen.findByText(/Next, add a destination connection\./)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Add a connection' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'New pipeline' })).toBeNull()
+  })
+
+  it('points at the first pipeline once there is a source and a destination', async () => {
+    vi.spyOn(api, 'runCounts').mockResolvedValue(noRuns)
+    vi.spyOn(api, 'listRuns').mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(api, 'listPipelines').mockResolvedValue([])
+    vi.spyOn(api, 'listConnections').mockResolvedValue([
+      { id: 'c1', roles: ['source', 'destination'] } as Connection,
+    ])
     render(<Overview />, { wrapper: MemoryRouter })
     expect(await screen.findByRole('link', { name: 'New pipeline' })).toHaveAttribute(
       'href',

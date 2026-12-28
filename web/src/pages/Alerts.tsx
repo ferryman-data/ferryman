@@ -56,6 +56,7 @@ const isDeliveryStatus = (v: string) => Object.hasOwn(STATUS, v)
 
 export default function Alerts() {
   const can = useCan()
+  const canPipelines = can('pipelines:view')
   const toast = useToast()
   const [channels, setChannels] = useState<AlertChannel[] | null>(null)
   const [deliveries, setDeliveries] = useState<AlertDelivery[] | null>(null)
@@ -83,15 +84,20 @@ export default function Alerts() {
   const [newUrl, setNewUrl] = useState('')
   const [urlError, setUrlError] = useState<string | null>(null)
 
+  const beginChannelsRequest = useLatestRequest()
   const loadChannels = useCallback(() => {
+    const isCurrent = beginChannelsRequest()
     return api
       .listAlertChannels()
       .then((c) => {
+        if (!isCurrent()) return
         setChannels(c)
         setErrorFor('channels', null)
       })
-      .catch((e) => setErrorFor('channels', loadFailed('alert channels', e)))
-  }, [setErrorFor])
+      .catch((e) => {
+        if (isCurrent()) setErrorFor('channels', loadFailed('alert channels', e))
+      })
+  }, [beginChannelsRequest, setErrorFor])
   useEffect(() => {
     void loadChannels()
   }, [loadChannels])
@@ -397,12 +403,13 @@ export default function Alerts() {
                     <td className="mono">{shortWhen(d.created_at)}</td>
                     <td data-label="Event">{EVENTS[d.event] ?? d.event}</td>
                     <td data-label="Pipeline">
-                      {d.pipeline_exists && d.pipeline_id ? (
+                      {d.pipeline_exists && d.pipeline_id && canPipelines ? (
                         <Link to={`/pipelines/${d.pipeline_id}`} className="link">
                           {d.pipeline_name}
                         </Link>
                       ) : (
-                        // A deleted pipeline's name, unlinked: its page would not load.
+                        // Unlinked for a deleted pipeline, or someone who may not see pipelines: its page
+                        // would not load.
                         (d.pipeline_name ?? '—')
                       )}
                     </td>

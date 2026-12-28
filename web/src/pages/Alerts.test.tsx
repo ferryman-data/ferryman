@@ -82,6 +82,14 @@ describe('Alerts', () => {
     expect(screen.getAllByRole('link', { name: 'orders' })[0]).toHaveAttribute('href', '/pipelines/p1')
   })
 
+  it('names the pipeline without a link to someone who may not see pipelines', async () => {
+    signInAs(['alerts:view'])
+    stub([channel()], [delivery()])
+    renderPage()
+    expect(await screen.findByText('orders')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'orders' })).toBeNull()
+  })
+
   it('words a key expiry alert, which has no pipeline', async () => {
     signInAs('ADMIN')
     stub(
