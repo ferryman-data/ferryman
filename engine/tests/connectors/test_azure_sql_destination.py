@@ -2611,3 +2611,119 @@ def test_rows_held_back_for_a_tail_are_staged_once_and_in_order(cfg, monkeypatch
         dest.close()
     assert len(writes[0]) > 2 and sum(writes[0]) == 107
     assert staged == [(i, f"n{i:03}", i + 1) for i in range(107)]
+
+
+@pytest.mark.parametrize("other", ["ADA", "ada "])
+def test_two_keys_an_existing_tables_collation_takes_for_one_stop_the_run(cfg, other):
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.users (id nvarchar(450) COLLATE Latin1_General_CI_AS NOT NULL PRIMARY KEY, name nvarchar(50), "
+        "_extracted_at datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET(), _deleted_at datetimeoffset(6))",
+    )
+    schema = SourceSchema(stream="users", columns={"id": "text", "name": "text"})
+    rows = [_rec({"id": "ada", "name": "one"}), _rec({"id": other, "name": "two"})]
+    if other == "ada ":
+        _load(cfg, rows, schema=schema)
+        assert _users(cfg) == [("ada ", "two")]
+        return
+    with pytest.raises(PipelineConfigError, match="differ only in case or accents") as refused:
+        _load(cfg, rows, schema=schema)
+    assert "ada" not in str(refused.value).lower().replace(cfg["schema"], "")
+    assert _users(cfg) == []
+
+
+def test_a_key_changed_to_another_case_of_itself_is_not_two_keys(cfg):
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.users (id nvarchar(450) COLLATE Latin1_General_CI_AS NOT NULL PRIMARY KEY, name nvarchar(50), "
+        "_extracted_at datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET(), _deleted_at datetimeoffset(6))",
+    )
+    schema = SourceSchema(stream="users", columns={"id": "text", "name": "text"})
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", schema, PK)
+        dest.write_staging(
+            STAGING,
+            [
+                _rec({"id": "ada", "name": "one"}, Operation.INSERT),
+                _rec({"id": "ada", "name": None}, Operation.DELETE),
+                _rec({"id": "ADA", "name": "one"}, Operation.INSERT),
+            ],
+        )
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert [name for _, name in _users(cfg)] == ["one"]
+
+
+def test_a_column_the_table_has_in_another_case_is_the_sources(cfg):
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.users (ID int NOT NULL CONSTRAINT {s}_key PRIMARY KEY, Name nvarchar(50) NOT NULL, "
+        "_extracted_at datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET(), _deleted_at datetimeoffset(6))",
+    )
+    for name in ("Ada", "Bo"):
+        _, changes = _load(cfg, [_rec({"id": 1, "name": name})])
+        assert _users(cfg) == [(1, name)]
+        assert changes.not_in_source == []
+    assert [c for (c,) in _sql(cfg, "SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('{s}.users')")] == [
+        "ID",
+        "Name",
+        "_extracted_at",
+        "_deleted_at",
+    ]
+    assert _sql(cfg, "SELECT name FROM sys.key_constraints WHERE parent_object_id = OBJECT_ID('{s}.users')") == [
+        (f"{cfg['schema']}_key",)
+    ]
+
+
+def test_two_source_columns_the_database_takes_for_one_name_are_refused(cfg):
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "text", "Name": "text"})
+    with pytest.raises(PipelineConfigError, match=r"differ only in case \(name, Name\)"):
+        _load(cfg, [], schema=schema)
+
+
+def test_an_identity_key_takes_the_sources_values(cfg):
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.users (id int IDENTITY(1, 1) NOT NULL PRIMARY KEY, name nvarchar(50), "
+        "_extracted_at datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET(), _deleted_at datetimeoffset(6))",
+    )
+    _load(cfg, [_rec({"id": 7, "name": "Ada"}), _rec({"id": 9, "name": "Bo"})])
+    _load(cfg, [_rec({"id": 9, "name": "Bob"}), _rec({"id": 11, "name": "Cy"})])
+    assert _users(cfg) == [(7, "Ada"), (9, "Bob"), (11, "Cy")]
+    dest = _dest(cfg)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        dest.write_staging(STAGING, [_rec({"id": 20, "name": "Di"}, Operation.INSERT)])
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert (20, "Di") in _users(cfg)
+
+
+def test_an_identity_outside_the_key_is_refused_when_copied_and_left_alone_when_not(cfg):
+    _sql(
+        cfg,
+        "CREATE TABLE {s}.users (id int NOT NULL PRIMARY KEY, name nvarchar(50), n int IDENTITY(1, 1) NOT NULL, "
+        "_extracted_at datetimeoffset(6) NOT NULL DEFAULT SYSDATETIMEOFFSET(), _deleted_at datetimeoffset(6))",
+    )
+    _load(cfg, [_rec({"id": 7, "name": "Ada"})])
+    assert _sql(cfg, "SELECT id, name, n FROM {s}.users") == [(7, "Ada", 1)]
+    schema = SourceSchema(stream="users", columns={**SCHEMA.columns, "n": "integer"})
+    with pytest.raises(PipelineConfigError, match="n is an identity column"):
+        _load(cfg, [_rec({"id": 7, "name": "Ada", "n": 4})], schema=schema)
+
+
+def test_a_disabled_unique_index_is_not_the_keys(cfg):
+    _load(cfg, [_rec({"id": 1, "name": "Ada"})])
+    ((name,),) = _sql(cfg, "SELECT name FROM sys.key_constraints WHERE parent_object_id = OBJECT_ID('{s}.users')")
+    _sql(cfg, f"ALTER TABLE {{s}}.users DROP CONSTRAINT {name}")
+    index = _unique_index_name("users")
+    _sql(cfg, f"CREATE UNIQUE INDEX [{index}] ON {{s}}.users (id)")
+    _sql(cfg, f"ALTER INDEX [{index}] ON {{s}}.users DISABLE")
+    _load(cfg, [_rec({"id": 1, "name": "Bo"})])
+    assert _users(cfg) == [(1, "Bo")]
+    assert _sql(
+        cfg, "SELECT is_disabled FROM sys.indexes WHERE object_id = OBJECT_ID('{s}.users') AND index_id > 0"
+    ) == [(False,)]
