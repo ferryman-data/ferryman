@@ -1,3 +1,4 @@
+import dataclasses
 import traceback
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -3449,6 +3450,27 @@ def test_a_copy_that_loses_its_connection_is_told_without_the_value(pg_config, m
     exc, told = _told(lambda: _key_merge(pg_config, ["id"], [row], not_null={"id"}))
     assert isinstance(exc, psycopg2.OperationalError)
     assert "private-id" not in told
+
+
+def test_a_partitioned_table_keyed_by_a_column_named_held_is_counted(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE public.users (held int, name text, _extracted_at timestamptz NOT NULL DEFAULT now(), "
+        "PRIMARY KEY (held)) PARTITION BY RANGE (held)",
+        "CREATE TABLE public.users_all PARTITION OF public.users FOR VALUES FROM (0) TO (100)",
+    )
+    schema = SourceSchema(stream="users", columns={"held": "integer", "name": "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        for rows, counts in (([(1, "a")], (1, 0)), ([(1, "b"), (2, "c")], (1, 1))):
+            dest.prepare_staging_table(STAGING, "users", schema, ["held"])
+            records = [dataclasses.replace(_rec(0, ""), data={"held": k, "name": v}) for k, v in rows]
+            dest.write_staging(STAGING, records)
+            result = dest.merge_to_final(STAGING, "users", ["held"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+            assert (result.records_inserted, result.records_updated) == counts
+    finally:
+        dest.close()
 
 
 def test_a_partitioned_table_is_merged_and_changed_and_its_rows_are_counted(pg_config):

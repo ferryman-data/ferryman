@@ -1909,12 +1909,19 @@ class PostgresDestination(BaseDestination):
         )
         if cur.fetchone()[0]:
             # A partitioned table returns no system column. The statement's own reads see the
-            # table as it was before the upsert, so a returned key it finds there was updated.
+            # table as it was before the upsert, so a returned key it finds there was updated. A
+            # key column is never NULL in a row the key matched.
             keys = sql.SQL(", ").join(sql.Identifier(c) for c in pk)
             return sql.SQL(
-                "WITH w AS ({} RETURNING {keys}) SELECT count(*) - count(f.held), count(f.held) FROM w "
-                "LEFT JOIN (SELECT {keys}, true AS held FROM {}) f ON {}"
-            ).format(upsert, final_ident, self._pk_match(pk, sql.SQL("f"), sql.SQL("w")), keys=keys)
+                "WITH w AS ({} RETURNING {keys}) SELECT count(*) - count(f.{key}), count(f.{key}) FROM w "
+                "LEFT JOIN (SELECT {keys} FROM {}) f ON {}"
+            ).format(
+                upsert,
+                final_ident,
+                self._pk_match(pk, sql.SQL("f"), sql.SQL("w")),
+                keys=keys,
+                key=sql.Identifier(pk[0]),
+            )
         # A row the upsert inserted has no deleting transaction yet (xmax = 0); one it updated
         # carries this transaction's id.
         return sql.SQL(
