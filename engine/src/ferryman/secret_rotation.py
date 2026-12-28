@@ -87,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     settings = Settings()
     configure_logging(settings.log_format)
+    settings.warn_of_published_secrets()
     if not settings.secret_key:
         log.error("FERRYMAN_SECRET_KEY is not set")
         return 2

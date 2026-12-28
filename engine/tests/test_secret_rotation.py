@@ -218,3 +218,13 @@ def test_the_report_is_done_only_with_nothing_left():
     assert RotationReport(rotated=3, current=2).done
     assert not RotationReport(remaining=1).done
     assert not RotationReport(unreadable=[(uuid.uuid4(), uuid.uuid4(), "x")]).done
+
+
+def test_the_command_warns_of_published_secrets_as_every_other_process_does(file_db, monkeypatch):
+    from ferryman.config import Settings
+
+    monkeypatch.setenv("FERRYMAN_SECRET_KEY", NEW)
+    warned = MagicMock()
+    monkeypatch.setattr(Settings, "warn_of_published_secrets", warned)
+    assert main([]) == 0
+    warned.assert_called_once_with()

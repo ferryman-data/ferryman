@@ -14,7 +14,7 @@ import seed  # noqa: E402
 from seed import seed_users  # noqa: E402
 
 ADMIN = ("admin@ferryman.dev", "password123")
-MEMBER = ("member@ferryman.dev", "member123")
+MEMBER = ("member@ferryman.dev", "member-1234")
 
 
 def _roles(engine):
@@ -75,7 +75,7 @@ def test_seed_adds_a_missing_member_to_an_existing_install(api_engine):
     # The admin already exists (as every current install does); seeding again must add the
     # member rather than returning early the way the old single-user check did.
     with Session(api_engine) as s:
-        seed_users(s, ADMIN, ("nobody@ferryman.dev", "x"))
+        seed_users(s, ADMIN, ("nobody@ferryman.dev", "nobody-1234"))
     with Session(api_engine) as s:
         created = seed_users(s, ADMIN, MEMBER)
 
@@ -127,3 +127,17 @@ def test_seed_refuses_to_invent_credentials(monkeypatch, missing):
     monkeypatch.setenv("FERRYMAN_DB_URL", "sqlite://")
     with pytest.raises(SystemExit, match=missing):
         seed.main()
+
+
+def test_seed_refuses_a_password_no_user_could_be_given_and_never_repeats_it(api_engine):
+    with Session(api_engine) as s, pytest.raises(SystemExit) as refused:
+        seed_users(s, (ADMIN[0], "sh0rt"))
+    assert "8 to 1024 characters" in str(refused.value) and "sh0rt" not in str(refused.value)
+    assert _roles(api_engine) == {}
+
+
+def test_a_weak_password_already_seeded_does_not_stop_a_later_start(api_engine):
+    # The compose stack seeds at every start: the user is there, and nothing is set again.
+    with Session(api_engine) as s:
+        seed_users(s, ADMIN)
+        assert seed_users(s, (ADMIN[0], "sh0rt")) == {ADMIN[0]: False}
