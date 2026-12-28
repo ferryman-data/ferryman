@@ -12,6 +12,8 @@ const WEEKDAYS = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa']
 const MONTH = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' })
 const two = (n: number) => String(n).padStart(2, '0')
 const dayOf = (year: number, month: number, day: number) => `${year}-${two(month + 1)}-${two(day)}`
+// The box gives a day from the year's first digit on (0002-12-03), before it has been typed whole.
+const YEAR_UNFINISHED = /^0/
 const A_DAY = /^(\d{4})-(\d{2})-(\d{2})$/
 // The calendar's width as `.date-pop` lays it out (seven `--h-md` days, their gaps, the tray's and
 // the card's padding, the border), and its height with six weeks: what keeps it in the window.
@@ -54,6 +56,9 @@ export default function DateField({
 }) {
   const box = useRef<HTMLInputElement | null>(null)
   const pop = useRef<HTMLDivElement>(null)
+  // What the box holds while its year is being typed: not a day to hand on yet, and put back as
+  // `value` it would empty the box under the caret. Left unfinished, the box shows `value` again.
+  const [typing, setTyping] = useState<string | null>(null)
   // The month on show while the calendar is open: null while it is shut.
   const [shown, setShown] = useState<[number, number] | null>(null)
   const open = shown !== null
@@ -88,11 +93,15 @@ export default function DateField({
       <input
         {...rest}
         type="date"
-        value={value}
+        value={typing ?? value}
         min={min}
         max={max}
         ref={box}
-        onChange={(e) => onValue(e.target.value)}
+        onChange={(e) => {
+          const unfinished = YEAR_UNFINISHED.test(e.target.value)
+          setTyping(unfinished ? e.target.value : null)
+          if (!unfinished) onValue(e.target.value)
+        }}
         onPointerDown={(e) => {
           if (e.pointerType === 'mouse' && !open) start()
         }}
@@ -106,7 +115,10 @@ export default function DateField({
             dismiss()
           }
         }}
-        onBlur={dismiss}
+        onBlur={() => {
+          setTyping(null)
+          dismiss()
+        }}
       />
       {open &&
         createPortal(
@@ -154,6 +166,7 @@ export default function DateField({
                     style={i === 0 ? { gridColumnStart: lead + 1 } : undefined}
                     onMouseDown={held}
                     onClick={() => {
+                      setTyping(null)
                       onValue(day)
                       dismiss()
                     }}
