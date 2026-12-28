@@ -31,7 +31,7 @@ def create(
     actor: Principal = Depends(require("connections:use", "pipelines:create")),
     db: Session = Depends(get_session),
 ):
-    svc.lock_connections(db, [body.source_connection_id, body.destination_connection_id])
+    svc.lock_connections(db, actor, [body.source_connection_id, body.destination_connection_id])
     access.require_use(db, actor, body.source_connection_id, referenced=True)
     access.require_use(db, actor, body.destination_connection_id, referenced=True)
     svc.require_key_override(actor, body.accept_unverified_key)

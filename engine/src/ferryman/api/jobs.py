@@ -1,5 +1,6 @@
 import logging
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 
 import sqlalchemy as sa
@@ -11,7 +12,7 @@ from ferryman import alerts, jobs, parameters
 from ferryman.api.connection_access import usable_connections
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.paging import DEFAULT_LIMIT, page
-from ferryman.api.pipelines import _check_schedule_config, _places
+from ferryman.api.pipelines import _check_retries, _check_schedule_config, _places, lock_connections
 from ferryman.api.principal import Principal
 from ferryman.api.schemas import JobCreate, JobUpdate
 from ferryman.config import Settings
@@ -217,6 +218,13 @@ def connections_of(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> set[
     return _acts_through(_step_rows(db, [job_id])[job_id])
 
 
+def lock_sql_connections(db: Session, actor: Principal, steps) -> None:
+    # As a pipeline's create locks its two (lock_connections), and before the save locks its
+    # pipelines: an edit that ends a connection's use as a destination, or its delete, holds the
+    # same lock while it looks for the SQL steps on it, so it and a step's save never both commit.
+    lock_connections(db, actor, [step.connection_id for step in steps if step.kind == _SQL])
+
+
 def lock_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:
     # Taken by a route before it reads the job's steps to decide what the caller may do, and
     # held until the service commits: the steps it judged are the ones the save replaces.
@@ -373,9 +381,17 @@ def _check_steps(
     if taken is not None:
         raise HTTPException(status_code=409, detail=f"Pipeline '{taken[0]}' is already a step of the job '{taken[1]}'")
     registry = get_registry()
+    # The places on a disabled connection the job's SQL steps already have: it holds the steps
+    # there, and nothing more is put on it.
+    had = Counter(
+        db.scalars(sa.select(JobStep.connection_id).where(JobStep.job_id == job_id, JobStep.kind == JobStepKind.SQL))
+        if job_id is not None
+        else ()
+    )
     for step in steps:
         if step.kind != _SQL:
             continue
+        _check_retries(step.max_retries, step.retry_delay_seconds)
         connection = db.get(Connection, step.connection_id)
         if connection is None or connection.tenant_id != tenant_id:
             raise HTTPException(status_code=400, detail=f"Unknown connection: {step.connection_id}")
@@ -383,7 +399,8 @@ def _check_steps(
             raise HTTPException(
                 status_code=400, detail=f"'{connection.name}' is not a destination: a SQL step runs on one"
             )
-        if connection.status == ConnectionStatus.DISABLED:
+        had[connection.id] -= 1
+        if connection.status == ConnectionStatus.DISABLED and had[connection.id] < 0:
             raise HTTPException(status_code=409, detail=disabled_reason(connection))
         try:
             destination = registry.get_destination(connection.connector)
@@ -516,7 +533,7 @@ def delete_job(db: Session, tenant_id: uuid.UUID, job_id: uuid.UUID) -> None:
     db.execute(
         sa.update(PipelineRun)
         .where(PipelineRun.job_run_id.in_(runs))
-        .values(job_run_id=None)
+        .values(job_run_id=None, job_deleted=True)
         .execution_options(synchronize_session=False)
     )
     db.execute(sa.delete(SqlStepRun).where(SqlStepRun.job_run_id.in_(runs)))

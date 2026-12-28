@@ -1,6 +1,7 @@
 import dataclasses
 import json
 import logging
+import math
 import time as time_module
 import traceback
 import uuid
@@ -17,7 +18,7 @@ from sqlalchemy.orm import Session
 from ferryman import data_loss
 from ferryman.alerts import record_run_finished
 from ferryman.checkpoints import latest_checkpoint
-from ferryman.connectors.base import ChangeRead, IncrementalRead, Read, SchemaChanges, ServerText, WriteResult
+from ferryman.connectors.base import ChangeRead, IncrementalRead, Read, SchemaChanges, WriteResult, can_be_a_watermark
 from ferryman.connectors.registry import ConnectorRegistry
 from ferryman.connectors.validation import (
     accepted_key,
@@ -39,7 +40,7 @@ from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
 from ferryman.db.models.run_claim import RunClaim
 from ferryman.db.models.schema_change import SchemaChangeEvent
-from ferryman.db.session import rows_changed
+from ferryman.db.session import rows_changed, storable
 from ferryman.enums import (
     ACTIVE_RUN_STATUSES,
     CHANGE_READS,
@@ -111,7 +112,7 @@ class _ShuttingDown(Exception):
 class _PipelineDisabled(Exception):
     # The pipeline doesn't take this run any more (disabled, or paused for a scheduled one): its
     # message says which, and `cause` what the run keeps of it (CancelCause).
-    def __init__(self, message: str, cause: CancelCause | None = None) -> None:
+    def __init__(self, message: str, cause: CancelCause) -> None:
         super().__init__(message)
         self.cause = cause
 
@@ -122,6 +123,10 @@ def _serialize_cursor(value: object) -> object:
     if isinstance(value, (date, time)):
         return value.isoformat()
     if isinstance(value, (Decimal, uuid.UUID)):
+        return str(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        # Where a capped read stopped, never a watermark: JSON has no NaN or infinity, and
+        # Postgres refuses the ones Python writes.
         return str(value)
     if isinstance(value, bytes):
         # Postgres's bytea hex literal; a source with binary cursors converts it back.
@@ -409,7 +414,7 @@ class RunExecutor:
         # this one was queued by a scheduler that read the pipeline before the pause
         # committed. A manual run still runs while paused.
         if pipeline.status == PipelineStatus.DISABLED:
-            raise _PipelineDisabled("The pipeline was disabled before this run started.")
+            raise _PipelineDisabled("The pipeline was disabled before this run started.", CancelCause.DISABLE)
         if pipeline.status == PipelineStatus.PAUSED and (run.scheduled_for is not None or run.job_run_id is not None):
             raise _PipelineDisabled("The pipeline was paused before this run started.", CancelCause.PAUSE)
         return pipeline
@@ -511,6 +516,16 @@ class RunExecutor:
             # and the merge fills it. Nothing has been read yet.
             work.read = _full_read(pipeline, work.read)
             source.discovery_position = None
+        # Before anything here writes to the pipeline's row: a cleanup waits on the customer's
+        # databases, and an edit, a pause or a cancel would wait on that row meanwhile.
+        self._housekeep(
+            "stale staging tables",
+            lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
+        )
+        self._housekeep(
+            "stale replication slots",
+            lambda: source.drop_slots(unused_slots(self._session)),
+        )
         # And what it found against the table as it is: a key column kept narrower. The run stops
         # on it below, once what preparing changed is recorded with its RUNNING status.
         found = data_loss.found(destination, copied.columns, pipeline.primary_key_columns, prepared.data_loss)
@@ -527,14 +542,6 @@ class RunExecutor:
         # page: committed the same way.
         if set(prepared.not_written) != set(pipeline.columns_not_written or []):
             self._set_pipeline(pipeline, columns_not_written=sorted(prepared.not_written) or None)
-        self._housekeep(
-            "stale staging tables",
-            lambda: destination.cleanup_stale_staging_tables(self._get_active_pipeline_ids()),
-        )
-        self._housekeep(
-            "stale replication slots",
-            lambda: source.drop_slots(unused_slots(self._session)),
-        )
 
         started_at = datetime.now(timezone.utc)
         if schema_changes:
@@ -709,14 +716,9 @@ class RunExecutor:
             self._stop_if_shutting_down()
             if cursor_column is not None:
                 value = raw_record.data.get(cursor_column)
-                # ServerText (e.g. an infinite timestamp) would freeze the watermark past
-                # every later row; it compares past any finite one, so the row is simply
-                # re-read each run.
-                if (
-                    value is not None
-                    and not isinstance(value, ServerText)
-                    and (max_cursor is None or value > max_cursor)
-                ):
+                # An infinity would freeze the watermark past every later row, and a NaN would
+                # leave it on whatever came first; a row with one is simply re-read each run.
+                if value is not None and can_be_a_watermark(value) and (max_cursor is None or value > max_cursor):
                     max_cursor = value
             if seen is not None:
                 seen.add(raw_record.data)
@@ -945,8 +947,8 @@ class RunExecutor:
 
     def _housekeep(self, what: str, cleanup) -> None:
         # Cleanup of leftovers, this run's or other pipelines'; its failure (a table another
-        # role owns, a lock timeout) is not this run's failure. A savepoint, so the run's pending
-        # writes (columns_not_in_source) survive it.
+        # role owns, a lock timeout) is not this run's failure. A savepoint, so a read of the
+        # control plane that fails in it leaves the session usable.
         try:
             with self._session.begin_nested():
                 cleanup()
@@ -1006,7 +1008,7 @@ class RunExecutor:
                     run_id,
                     token,
                     status=status,
-                    error_message=message,
+                    error_message=storable(message),
                     completed_at=datetime.now(timezone.utc),
                     **more,
                 )

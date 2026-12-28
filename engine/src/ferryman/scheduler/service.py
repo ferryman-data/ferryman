@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from prometheus_client import Counter, Gauge, Histogram
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.exc import ObjectDeletedError
 
 from ferryman import jobs
 from ferryman.alerts import check_key_expiry, check_sla
@@ -21,7 +22,7 @@ from ferryman.latest import latest
 from ferryman.ops import Progress
 from ferryman.processes import purge_silent
 from ferryman.retention import PURGE_BATCH, purge_audit, purge_deliveries, purge_job_runs, purge_runs
-from ferryman.run_limits import may_start
+from ferryman.run_limits import may_start, waiting_since
 from ferryman.scheduler.evaluator import upcoming_run
 from ferryman.utc import aware
 from ferryman.worker.cleanup import reclaim_run
@@ -211,7 +212,7 @@ class SchedulerService:
         # limit holds back, is queued but not yet claimable, and counting it would read as workers
         # falling behind.
         oldest = self._session.scalar(
-            sa.select(sa.func.min(PipelineRun.queued_at)).where(
+            sa.select(sa.func.min(waiting_since(PipelineRun))).where(
                 PipelineRun.status == RunStatus.QUEUED,
                 sa.or_(PipelineRun.scheduled_for.is_(None), PipelineRun.scheduled_for <= now),
                 may_start(),
@@ -298,13 +299,17 @@ class SchedulerService:
             sa.select(Pipeline).where(Pipeline.status == PipelineStatus.ACTIVE, ~pipeline_is_held())
         ).all()
 
-        for pipeline in pipelines:
+        # Each id kept apart: a commit expires every row, and one deleted since then raises on any
+        # attribute, its id in the handler below included, which ended the pass for every tenant.
+        for pipeline_id, pipeline in [(p.id, p) for p in pipelines]:
             try:
                 self._enqueue_if_due(pipeline)
+            except ObjectDeletedError:
+                self._session.rollback()
             except Exception:
                 # One pipeline's bad row (e.g. a schedule_config written before the API
                 # validated it) must not stop every other tenant's schedule.
-                log.exception("Could not schedule pipeline %s", pipeline.id)
+                log.exception("Could not schedule pipeline %s", pipeline_id)
                 self._session.rollback()
 
     def _enqueue_if_due(self, pipeline: Pipeline) -> None:
@@ -312,13 +317,11 @@ class SchedulerService:
         plan = upcoming_run(pipeline, last_run)
         if plan is None:
             return
-        # A failed step of a job run (#213) is retried by that job run (jobs.advance), which
-        # knows whether it is still going.
-        if plan.kind == "retry" and last_run is not None and last_run.job_run_id is not None:
-            return
         # A retry is queued at once, waiting out its backoff in scheduled_for, so the API sees it
         # (#126); a scheduled run or a next part only once it is due.
         if plan.kind != "retry" and plan.at > datetime.now(timezone.utc):
+            return
+        if jobs.still_runs(self._session, pipeline, last_run):
             return
 
         outcome = self._try_insert_run(pipeline, scheduled_for=plan.at, attempt=plan.attempt)
@@ -368,6 +371,10 @@ class SchedulerService:
             self._session.rollback()
 
     def _reclaim_stale_claim(self, run_id, cutoff: datetime) -> bool:
+        # The run's row first, then its claim: the order a cancel and a time limit take them in.
+        # Claim first, a cancel of a dead worker's run and this sweep each held what the other
+        # waited for. (No-op on SQLite, which the control-plane tests use.)
+        run = self._session.get(PipelineRun, run_id, with_for_update=True, populate_existing=True)
         # Re-checks staleness in the delete itself: a heartbeat can refresh the claim after
         # the select, and the loaded row still says it is stale. The delete also locks the
         # row, so a heartbeat landing next sees no claim and stops.
@@ -378,7 +385,6 @@ class SchedulerService:
         )
         if rows_changed(won) != 1:
             return False
-        run = self._session.get(PipelineRun, run_id)
         if run and run.status in ACTIVE_RUN_STATUSES:
             reclaim_run(self._session, run)
             return True

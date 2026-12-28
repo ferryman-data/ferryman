@@ -535,3 +535,40 @@ A functionality review of Jobs at 0.52.0 found three engine faults by reading th
 - **A connection's pause or limit is in the wait.** `waiting_on` is worked out for a queued run from what holds it now; a finished run keeps no record of it. Telling the two apart needs a column written at the claim, which nobody asked for.
 - **Read with the listing index** (`tenant_id`, `queued_at`), bounded to runs queued in the seven days before the window, then filtered on the claim and bucketed in Python: the median has no portable SQL across PostgreSQL and the tests' SQLite. A run that waited more than seven days is left out. SQL steps are left out too. Its cost on a deployment with many thousands of runs a day was not measured.
 
+
+## Schedules, jobs and alerts that stopped or doubled (2026-12-25)
+
+From the review of the whole project (2026-12-24), each shown by a test that failed first.
+
+**Schedules that stopped.**
+A pipeline taken out of a job kept its last failed step as its latest run: the scheduler read it as a retry still owed, and queued neither the retry (a job's step is the job's to retry) nor the schedule.
+A deleted job did the opposite: its runs lost `job_run_id`, so the scheduler took a manual pipeline's capped read as its own to carry on.
+`pipeline_runs.job_deleted` (migration 0065) keeps what the lost id said, and `evaluator.a_jobs_step` is the one test for both.
+A canceled retry kept the time it had been waiting for, and every set time up to it counted as run: a canceled retry now counts up to when it was canceled.
+Its row keeps the slot it waited for, which the unique index would refuse again, so a retry that would fall on a whole minute, which can be a set time, is planned a microsecond after it (Copilot's reviews of #671): decided there, no later run needs to look through the history for the slot.
+A pipeline taken out of its job while a job run still owes it a retry waits for that job run: its own schedule's run would take the retry's place (the same review).
+Pausing a manual pipeline between two parts of a capped read canceled the queued part, and nothing queued it again on resume, though the guide says the next part starts at once.
+
+**A tick lost to one deleted pipeline.**
+Every commit in the scheduler's pass expires the pipelines still to come. One deleted meanwhile raised `ObjectDeletedError` on its first attribute, and again on its id in the handler's own log line, which ended the tick.
+
+**Run, then claim.**
+A cancel updates the run and deletes its claim. The stale-claim sweep and a worker's start did the reverse, so PostgreSQL aborted one of the two and the cancel could answer 500. Everything now locks the run first, and several runs in id order, a pipeline's delete included.
+
+**Jobs.**
+A queued step whose pipeline was disabled ended as a cancel, so the job run was canceled without an alert. `CancelCause.DISABLE` says which it was, and the job run fails, as it does when it reaches a disabled pipeline.
+A job is now saved holding the lock of each connection its SQL steps run on, as a pipeline's create does: the edit that ends a connection's use as a destination looked for steps on it, found none, and both committed. The caller's access is checked before the lock, so a save that will be refused holds nobody up, and again under it, as it may have changed.
+A SQL step's last retry waits at most 24 hours, a pipeline's own limit: ten retries from an hour waited 21 days.
+A job with a step on a disabled connection could not be saved at all, even to remove the step's neighbor: only adding a step there is refused.
+
+**Failures that failed to be recorded.**
+PostgreSQL stores no NUL in text, so an error message holding one lost the update that ended the run. `db.session.storable` replaces it wherever a message from outside is stored.
+Staging cleanup on the destination ran after the pipeline's row was locked for the data-loss check: a slow destination held up every edit of the pipeline. It now runs before the lock.
+
+**Alerts.**
+Deliveries wait behind older ones for their pipeline. A job's alert has no `pipeline_id`, so its recovery could arrive before its failure: the job's id in the payload is compared too.
+The lease was counted from the start of the pass, so the last deliveries of a slow pass were leased for a time already past, and a second scheduler sent them again.
+
+**Figures.**
+Retention kept a pipeline's latest run and latest checkpoint, but not its latest success. With that gone, an SLA was measured from the day the pipeline was made, and alerted.
+The oldest-queued metric and the Processes page counted a retry's backoff as time spent waiting for a worker. Both now count from the later of `queued_at` and `scheduled_for` (`run_limits.waiting_since`), as the queue-wait chart already did.

@@ -547,7 +547,7 @@ def test_a_job_with_a_run_in_progress_is_not_deleted(client, user, seeded, api_e
     with Session(api_engine) as s:
         # Its pipelines and their runs stay, no longer a job's.
         kept = s.scalars(sa.select(PipelineRun)).one()
-        assert kept.job_run_id is None
+        assert (kept.job_run_id, kept.job_deleted) == (None, True)
         assert s.scalar(sa.select(sa.func.count()).select_from(JobRun)) == 0
     assert client.get(f"/pipelines/{seeded['orders']}").json()["job"] is None
 
@@ -590,6 +590,27 @@ def test_a_sql_step_is_not_added_on_a_disabled_connection(client, user, seeded, 
         s.commit()
     login(client, user)
     assert client.post("/jobs", json={"name": "sql", "steps": [_sql(seeded)]}).status_code == 409
+
+
+def test_a_job_with_a_sql_step_on_a_disabled_connection_can_still_be_edited(client, user, seeded, api_engine):
+    login(client, user)
+    job = _create(client, seeded)
+    with Session(api_engine) as s:
+        s.get(Connection, uuid.UUID(seeded["warehouse"])).status = ConnectionStatus.DISABLED
+        s.commit()
+
+    kept = [_sql(seeded, max_retries=0), {"kind": "PIPELINE", "pipeline_id": seeded["orders"]}]
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": kept}).status_code == 200
+    assert client.patch(f"/jobs/{job['id']}", json={"steps": [*kept, _sql(seeded)]}).status_code == 409
+
+
+def test_a_sql_steps_last_retry_waits_at_most_a_day_as_a_pipelines_does(client, user, seeded):
+    login(client, user)
+    step = _sql(seeded, max_retries=10, retry_delay_seconds=3600)
+    r = client.post("/jobs", json={"name": "sql", "steps": [step]})
+    assert r.status_code == 400 and "24 hours" in r.json()["detail"]
+    step["retry_delay_seconds"] = 60
+    assert client.post("/jobs", json={"name": "sql", "steps": [step]}).status_code == 201
 
 
 def test_the_audit_log_keeps_the_sql_and_who_ran_what(client, user, seeded, api_engine):
@@ -721,6 +742,11 @@ def test_a_failed_step_of_a_job_run_that_ended_promises_no_retry(client, user, s
         s.get(JobRun, uuid.UUID(run["id"])).status = JobRunStatus.FAILED
         s.commit()
     assert client.get(f"/runs/{step_id}").json()["retry"] is None
+
+    # And none once the job is gone, whose going took what named the job run.
+    assert client.delete(f"/jobs/{job['id']}").status_code == 204
+    assert client.get(f"/runs/{step_id}").json()["retry"] is None
+    assert client.get(f"/pipelines/{seeded['orders']}").json()["next_run"] is None
 
 
 @pytest.mark.parametrize("ended", [JobRunStatus.FAILED, JobRunStatus.CANCELED])
@@ -1477,3 +1503,33 @@ def test_a_run_from_before_values_were_kept_is_not_retried_past_a_step_whose_val
     r = client.post(f"/job-runs/{run['id']}/retry")
     assert r.status_code == 409
     assert "which this run would not run" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("refusal", ["no access", "no jobs:sql"])
+def test_a_save_that_is_refused_locks_no_connection(client, user, seeded, api_engine, monkeypatch, refusal):
+    # It waited on, and held up, edits of connections its caller can't use.
+    login(client, user)
+    if refusal == "no access":
+        with Session(api_engine) as s:
+            s.get(Connection, uuid.UUID(seeded["warehouse"])).access_teams = []
+            s.commit()
+        monkeypatch.setattr("ferryman.api.connection_access.in_a_team", lambda *_: False)
+    else:
+
+        def refuse(_actor):
+            raise HTTPException(status_code=403, detail="Missing permission: jobs:sql")
+
+        monkeypatch.setattr("ferryman.api.routes.jobs._require_sql", refuse)
+    locked = []
+
+    def spy(state):
+        if state.is_select and state.statement._for_update_arg is not None:
+            locked.append(state.statement)
+
+    sa.event.listen(Session, "do_orm_execute", spy)
+    try:
+        r = client.post("/jobs", json={"name": "sql", "steps": [_sql(seeded)]})
+    finally:
+        sa.event.remove(Session, "do_orm_execute", spy)
+
+    assert r.status_code == 403 and locked == []

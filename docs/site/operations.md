@@ -80,10 +80,11 @@ The scheduler deletes old runs, alerts and, if you ask for it, audit events.
 - It deletes audit events only if you set `FERRYMAN_AUDIT_RETENTION_DAYS`.
 - A job's runs are deleted at the same age as pipeline runs, except each job's latest run.
 
-The scheduler always keeps three kinds of run:
+The scheduler always keeps four kinds of run:
 
 - an active run;
 - each pipeline's latest run;
+- each pipeline's latest successful run, which its SLA is measured from;
 - each pipeline's latest run that holds the incremental watermark or CDC position that the next run resumes from.
 
 When a run is deleted, the changes it made to its destination table stay in its pipeline's schema history. Record totals, run charts and run history cover only the runs that are kept, and show the date they start from.

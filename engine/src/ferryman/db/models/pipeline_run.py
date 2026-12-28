@@ -79,6 +79,9 @@ class PipelineRun(Base):
     # The job run this run is a step of (#213): queued, retried and canceled by that job run
     # (ferryman/jobs.py), never by the pipeline's own schedule. NULL on every other run.
     job_run_id: Mapped[uuid.UUID | None] = mapped_column(sa.Uuid, sa.ForeignKey("job_runs.id"), nullable=True)
+    # It was a step of a job deleted since, which took its job_run_id with it: still no run the
+    # pipeline's own rule retries or follows with the next part (evaluator.a_jobs_step).
+    job_deleted: Mapped[bool] = mapped_column(sa.Boolean, nullable=False, default=False, server_default=sa.false())
     # What canceled it while it was queued, when that was no person's cancel (CancelCause). NULL on
     # every other run, one a person canceled included.
     cancel_cause: Mapped[CancelCause | None] = mapped_column(

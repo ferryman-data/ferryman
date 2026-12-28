@@ -330,7 +330,7 @@ An `INCREMENTAL` pipeline reads everything past its watermark in one run, so its
 - The pipeline's page says **Backfilling** with the rows read so far, and its next run is **Next part of the backfill**.
 - A run that reads fewer rows than the cap ends the backfill, and the schedule takes over again.
 - Every run is capped, not only the first. If the pipeline catches up after a long pause, it reads in parts too.
-- To stop between parts, pause the pipeline. Each part's rows are in the destination as soon as the part succeeds, so the table fills while the backfill runs.
+- To stop between parts, pause the pipeline. When you resume it, the next part starts at once. Each part's rows are in the destination as soon as the part succeeds, so the table fills while the backfill runs.
 - No rows are skipped if you clear **Rows per run** or change the key during a backfill, or use **Restart from…** on one of its parts. The next run reads again from the cursor value that the part stopped at.
 
 Two other kinds of read can be capped, and they work the same way: the next run is queued at once, and the page says **Backfilling**.

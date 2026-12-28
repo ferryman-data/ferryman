@@ -45,3 +45,11 @@ def test_a_unique_violation_is_told_from_another_constraints_refusal(session, te
         session.execute(sa.insert(TeamMember).values(team_id=tenant.id, user_id=tenant.id))
     session.rollback()
     assert not is_unique_violation(orphan.value)
+
+
+def test_text_from_outside_is_made_storable():
+    # PostgreSQL takes no NUL in text, and psycopg2 refuses one, or a lone surrogate, with a
+    # ValueError.
+    from ferryman.db.session import storable
+
+    assert storable("caf\u00e9 \x00 \ud800!") == "caf\u00e9 \ufffd ?!"

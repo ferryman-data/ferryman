@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ferryman.enums import ACTIVE_RUN_STATUSES, PipelineStatus, RunStatus, ScheduleType
+from ferryman.enums import ACTIVE_RUN_STATUSES, CancelCause, PipelineStatus, RunStatus, ScheduleType
 from ferryman.scheduler.evaluator import UpcomingRun, next_run_time, upcoming_run
 
 _FIRST = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -154,6 +154,7 @@ def _pipeline(
     max_retries=2,
     retry_delay_seconds=60,
     schedule_since=None,
+    backfill=None,
 ):
     return SimpleNamespace(
         schedule_type=schedule_type,
@@ -165,6 +166,7 @@ def _pipeline(
         restart_id=None,
         moved_at=None,
         schedule_since=schedule_since,
+        backfill=backfill,
     )
 
 
@@ -177,8 +179,12 @@ def _run(
     checkpoint_data=None,
     scheduled_for=None,
     job_run_id=None,
+    job_deleted=False,
+    cancel_cause=None,
 ):
     return SimpleNamespace(
+        job_deleted=job_deleted,
+        cancel_cause=cancel_cause,
         job_run_id=job_run_id,
         scheduled_for=scheduled_for,
         status=status,
@@ -229,7 +235,7 @@ def test_nothing_is_planned_while_a_run_is_in_flight():
 
 
 def test_a_failure_with_retries_left_plans_a_retry_with_backoff_from_the_failure():
-    failed = _FIRST + timedelta(minutes=5)
+    failed = _FIRST + timedelta(minutes=5, seconds=7)
     last = _run(RunStatus.FAILED, attempt=2, completed_at=failed)
 
     plan = upcoming_run(_pipeline(retry_delay_seconds=60, max_retries=3), last)
@@ -264,11 +270,11 @@ def test_once_retries_run_out_the_normal_schedule_resumes_at_attempt_one():
 
 
 def test_naive_datetimes_from_sqlite_are_read_as_utc():
-    last = _run(RunStatus.FAILED, completed_at=datetime(2026, 1, 1, 12, 0))
+    last = _run(RunStatus.FAILED, completed_at=datetime(2026, 1, 1, 12, 0, 7))
 
     plan = upcoming_run(_pipeline(retry_delay_seconds=60), last)
 
-    assert plan.at == datetime(2026, 1, 1, 12, 1, tzinfo=timezone.utc)
+    assert plan.at == datetime(2026, 1, 1, 12, 1, 7, tzinfo=timezone.utc)
 
 
 _AT_TWO = {"times": ["02:00"], "time_zone": "UTC"}
@@ -347,3 +353,79 @@ def test_a_capped_run_that_was_a_jobs_step_is_not_carried_on_by_the_schedule():
     capped = dict(completed_at=_FIRST, checkpoint_data={"resume": {"cursor": 1}})
     assert upcoming_run(pipeline, _run(RunStatus.SUCCEEDED, **capped)).kind == "continue"
     assert upcoming_run(pipeline, _run(RunStatus.SUCCEEDED, job_run_id=uuid.uuid4(), **capped)) is None
+
+
+@pytest.mark.parametrize("of_a_job", [{"job_run_id": uuid.uuid4()}, {"job_deleted": True}])
+def test_a_pipeline_taken_out_of_its_job_goes_on_by_its_own_schedule(of_a_job):
+    # Its last run, a failed step with retries left, was planned a retry that only the job run may
+    # queue, and nothing else was ever planned after it.
+    failed = _run(RunStatus.FAILED, completed_at=_FIRST + timedelta(minutes=1), **of_a_job)
+
+    plan = upcoming_run(_pipeline(config={"interval_seconds": 600}), failed)
+
+    assert plan == UpcomingRun(at=_FIRST + timedelta(minutes=11), attempt=1, kind="scheduled")
+    assert upcoming_run(_pipeline(ScheduleType.MANUAL), failed) is None
+
+
+def test_a_step_of_a_job_since_deleted_is_not_carried_on():
+    capped = _run(RunStatus.SUCCEEDED, completed_at=_FIRST, checkpoint_data={"resume": {"cursor": 1}}, job_deleted=True)
+    assert upcoming_run(_pipeline(ScheduleType.MANUAL), capped) is None
+
+
+def test_a_retry_canceled_while_it_waited_skips_no_set_time():
+    # Its slot, hours ahead, was taken for one that ran: every set time before it was skipped.
+    failed_at = datetime(2026, 1, 5, 2, 5, tzinfo=timezone.utc)
+    canceled = dict(attempt=5, queued_at=failed_at, scheduled_for=failed_at + timedelta(hours=16))
+    timed = _timed({"times": ["02:00", "06:00", "10:00"], "time_zone": "UTC"})
+    at_seven = _run(RunStatus.CANCELED, completed_at=datetime(2026, 1, 5, 7, tzinfo=timezone.utc), **canceled)
+    ran = _run(RunStatus.SUCCEEDED, completed_at=failed_at + timedelta(hours=17), **canceled)
+
+    assert upcoming_run(timed, at_seven).at == datetime(2026, 1, 5, 10, tzinfo=timezone.utc)
+    assert upcoming_run(timed, ran).at == datetime(2026, 1, 6, 2, tzinfo=timezone.utc)
+
+
+def test_a_retry_never_takes_the_slot_of_a_set_time():
+    # Canceled while it waited, it keeps (pipeline, slot): the set time was refused on every tick
+    # from then on, whatever ran in between.
+    six = datetime(2026, 1, 5, 18, tzinfo=timezone.utc)
+    timed = _timed({"times": ["10:00", "18:00"], "time_zone": "UTC"})
+    failed = _run(RunStatus.FAILED, completed_at=six - timedelta(seconds=timed.retry_delay_seconds))
+
+    retry = upcoming_run(timed, failed)
+
+    assert (retry.kind, retry.at) == ("retry", six + timedelta(microseconds=1))
+    at_ten = six - timedelta(hours=8)
+    ran = _run(RunStatus.SUCCEEDED, queued_at=at_ten, completed_at=at_ten, scheduled_for=at_ten)
+    assert upcoming_run(timed, ran).at == six
+
+
+def test_a_first_attempt_canceled_just_before_its_slot_is_not_planned_again():
+    # Queued by a scheduler whose clock is ahead of the database's.
+    slot = datetime(2026, 1, 5, 2, tzinfo=timezone.utc)
+    early = slot - timedelta(seconds=2)
+    canceled = _run(RunStatus.CANCELED, queued_at=early, completed_at=early, scheduled_for=slot)
+
+    assert upcoming_run(_timed(), canceled).at == slot + timedelta(days=1)
+
+
+@pytest.mark.parametrize("cause", ["PAUSE", "EDIT", "DISABLE"])
+@pytest.mark.parametrize("schedule", [ScheduleType.MANUAL, ScheduleType.FIXED_INTERVAL])
+def test_a_part_canceled_before_it_ran_is_queued_again_until_the_pass_is_finished(schedule, cause):
+    # Pausing a manual pipeline cancels the queued next part, and nothing queued one after a resume.
+    canceled = _run(RunStatus.CANCELED, attempt=2, completed_at=_FIRST, cancel_cause=CancelCause(cause))
+    begun = {"rows": 4, "since": _FIRST.isoformat()}
+
+    assert upcoming_run(_pipeline(schedule, backfill=begun), canceled) == UpcomingRun(
+        at=_FIRST, attempt=2, kind="continue"
+    )
+    for ends_it in (
+        _run(RunStatus.CANCELED, completed_at=_FIRST),  # a person's cancel
+        _run(RunStatus.CANCELED, completed_at=_FIRST, cancel_cause=CancelCause.RUN_NOW),
+    ):
+        plan = upcoming_run(_pipeline(schedule, backfill=begun), ends_it)
+        assert plan is None if schedule == ScheduleType.MANUAL else plan.kind == "scheduled"
+    # No pass under way: a manual run asked for once isn't asked for again.
+    assert upcoming_run(_pipeline(ScheduleType.MANUAL), canceled) is None
+    restarting = _pipeline(ScheduleType.MANUAL, backfill=begun)
+    restarting.restart_id = uuid.uuid4()
+    assert upcoming_run(restarting, canceled) is None

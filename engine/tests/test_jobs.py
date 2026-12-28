@@ -197,6 +197,27 @@ def test_a_failed_step_is_retried_by_its_job_run_with_the_pipelines_backoff(
     assert advance(session, run).status == JobRunStatus.SUCCEEDED
 
 
+def test_a_pipeline_taken_out_of_its_job_waits_for_the_job_run_that_still_owes_its_step(
+    session, tenant, source_config, dest_config
+):
+    # Its own schedule's run took the place of the retry the job run owed.
+    orders = make_pipeline(session, tenant, source_config, dest_config, "orders", max_retries=1)
+    run = advance(session, start(session, make_job(session, tenant, [orders])))
+    end(session, runs_of(session, orders)[0], RunStatus.FAILED, "boom")
+    session.execute(sa.delete(JobStep))
+    orders.schedule_type, orders.schedule_config = ScheduleType.FIXED_INTERVAL, {"interval_seconds": 0}
+    session.commit()
+
+    SchedulerService(session=session)._enqueue_due_runs()
+    assert len(runs_of(session, orders)) == 1
+
+    advance(session, run)
+    end(session, runs_of(session, orders)[1], RunStatus.SUCCEEDED)
+    assert advance(session, run).status == JobRunStatus.SUCCEEDED
+    SchedulerService(session=session)._enqueue_due_runs()
+    assert [r.job_run_id for r in runs_of(session, orders)].count(None) == 1
+
+
 def test_a_step_out_of_retries_fails_the_job_and_later_steps_never_run(session, tenant, two, channel):
     orders, customers = two
     run = advance(session, start(session, make_job(session, tenant, two)))
@@ -247,6 +268,27 @@ def test_a_step_whose_pipeline_is_disabled_fails_the_job(session, tenant, two):
     assert run.status == JobRunStatus.FAILED
     assert run.error_message == "Step 1 (orders): the pipeline is disabled."
     assert runs_of(session, orders) == []
+
+
+def test_a_step_disabled_while_it_was_queued_fails_the_job_and_alerts(session, tenant, two, channel):
+    # Its worker cancels the queued run: the job run ended canceled, which no alert says.
+    from ferryman.worker.executor import RunExecutor
+    from tests.worker.conftest import fake_registry
+
+    orders, _ = two
+    run = advance(session, start(session, make_job(session, tenant, two)))
+    (queued,) = runs_of(session, orders)
+    orders.status = PipelineStatus.DISABLED
+    queued.status, queued.claim_token = RunStatus.CLAIMED, uuid.uuid4()
+    session.commit()
+    RunExecutor(session=session, registry=fake_registry(None), worker_id="w").execute(queued.id)
+    session.refresh(queued)
+    assert (queued.status, queued.cancel_cause) == (RunStatus.CANCELED, CancelCause.DISABLE)
+
+    run = advance(session, run)
+    assert run.status == JobRunStatus.FAILED
+    assert run.error_message == "Step 1 (orders): the pipeline was disabled."
+    assert events(session) == ["job_failed"]
 
 
 def test_a_step_whose_pipeline_is_paused_waits_until_it_is_resumed(session, tenant, two, channel):

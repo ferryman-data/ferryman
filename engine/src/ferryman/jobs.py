@@ -32,7 +32,7 @@ from ferryman.enums import (
 from ferryman.latest import latest
 from ferryman.parameters import for_run, step_label
 from ferryman.run_limits import hold
-from ferryman.scheduler.evaluator import left_more, next_run_time, retry_after, upcoming_run
+from ferryman.scheduler.evaluator import PUT_OFF, left_more, next_run_time, retry_after
 from ferryman.utc import aware, iso
 
 # A job (#213) is an ordered list of steps. A job run works through the copy of them it was queued
@@ -504,10 +504,6 @@ def _latest_pipeline_run(session: Session, run_id: uuid.UUID, pipeline_id: uuid.
     )
 
 
-# What canceled a step's queued run without ending the step: the attempt is still owed.
-_OWED = frozenset({CancelCause.PAUSE, CancelCause.EDIT, CancelCause.RESTART, CancelCause.MOVE})
-
-
 def _pipeline_step(session: Session, run: JobRun, position: int, step: dict):
     name = _numbered(position, step)
     pipeline = session.get(Pipeline, uuid.UUID(step["pipeline_id"]), populate_existing=True)
@@ -557,7 +553,7 @@ def owed(pipeline: Pipeline, last: PipelineRun | None) -> tuple[int, datetime | 
     if last.status == RunStatus.SUCCEEDED:
         return (1, None) if left_more(last) else None
     if last.status == RunStatus.CANCELED:
-        return (last.attempt, None) if last.cancel_cause in _OWED else None
+        return (last.attempt, None) if last.cancel_cause in PUT_OFF else None
     retry = retry_after(pipeline, last)
     return (retry.attempt, retry.at) if retry is not None else None
 
@@ -592,9 +588,25 @@ def runs_pipeline(session: Session, pipeline: Pipeline) -> tuple[str, bool] | No
     return None
 
 
+def still_runs(session: Session, pipeline: Pipeline, last_run: PipelineRun | None) -> bool:
+    # Whether a pipeline taken out of its job and given a schedule is still being run by a job run
+    # queued before that, which keeps its steps: the schedule waits, or its run would take the
+    # place of the attempt that job run owes. Asked only when its latest run was a step.
+    return (
+        pipeline.schedule_type != ScheduleType.MANUAL
+        and last_run is not None
+        and last_run.job_run_id is not None
+        and runs_pipeline(session, pipeline) is not None
+    )
+
+
 def _ended(name: str, pipeline: Pipeline, last: PipelineRun):
     if last.status == RunStatus.SUCCEEDED:
         return _DONE
+    if last.status == RunStatus.CANCELED and last.cancel_cause == CancelCause.DISABLE:
+        # As a step reached while its pipeline is disabled (_pipeline_step): never a quiet cancel.
+        message = f"{name}: the pipeline was disabled."
+        return _Ended(JobRunStatus.FAILED, message, message)
     if last.status == RunStatus.CANCELED:
         # A cancel that leaves nothing owed: a person's, or one from before a cause was kept,
         # which says what canceled it in Ferryman's own words (api/queued.cancel_queued's
@@ -879,8 +891,8 @@ def _cancel_pipeline_step(
     last = _latest_pipeline_run(session, run.id, pipeline_id)
     if pipeline is None or last is None:
         return
-    plan = upcoming_run(pipeline, last)
-    if plan is not None and plan.kind == "retry":
+    plan = retry_after(pipeline, last) if pipeline.status == PipelineStatus.ACTIVE else None
+    if plan is not None:
         _insert_pipeline_run(
             session,
             pipeline,

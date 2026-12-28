@@ -1201,6 +1201,16 @@ def test_the_queue_gauges_count_active_runs_and_age_the_oldest_claimable_one(ses
     assert 120 <= _metric("ferryman_oldest_queued_run_age_seconds") < 130
 
 
+def test_the_queue_age_counts_a_retry_from_when_it_was_due(session, tenant):
+    # Its backoff is no wait for a worker: an hour's looked like workers an hour behind.
+    p = _make_pipeline(session, tenant, name="queue-retry")
+    _queued(session, tenant, p, age_seconds=3600, scheduled_in_seconds=-20)
+
+    SchedulerService(session=session, stale_claim_threshold_seconds=600).observe_queue()
+
+    assert 20 <= _metric("ferryman_oldest_queued_run_age_seconds") < 30
+
+
 def _on_one_limited_source(session, tenant, limit):
     held = _make_pipeline(session, tenant, name="limit-held")
     waiting = _make_pipeline(session, tenant, name="limit-waiting")
@@ -1449,3 +1459,39 @@ def test_a_timed_pipeline_is_not_queued_before_its_first_set_time(session, tenan
     SchedulerService(session=session, stale_claim_threshold_seconds=600).tick()
 
     assert session.scalar(sa.select(sa.func.count()).select_from(PipelineRun)) == 0
+
+
+def test_a_pipeline_deleted_during_the_pass_does_not_end_it_for_the_others(tmp_path):
+    # Each commit expires the pipelines still to come: one deleted meanwhile raised on every
+    # attribute, its id in the log line included, and the whole tick was lost.
+    from ferryman.db.base import Base
+    from ferryman.db.models.tenant import Tenant
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path}/scheduler.db")
+    Base.metadata.create_all(engine)
+    with sa.orm.Session(engine) as session:
+        tenant = Tenant(id=uuid.uuid4(), name="t")
+        session.add(tenant)
+        session.commit()
+        ids = [_make_pipeline(session, tenant, ScheduleType.FIXED_INTERVAL, name).id for name in ("a", "b", "c")]
+        svc = SchedulerService(session)
+        real = svc._enqueue_if_due
+        order = []
+
+        def deleting(pipeline):
+            if not order:
+                order.append(pipeline.id)
+                real(pipeline)
+                with sa.orm.Session(engine) as other:
+                    gone = next(i for i in ids if i != pipeline.id and i != ids[-1])
+                    other.execute(sa.delete(Pipeline).where(Pipeline.id == gone))
+                    other.commit()
+                order.append(gone)
+                return
+            real(pipeline)
+
+        with patch.object(svc, "_enqueue_if_due", side_effect=deleting):
+            svc._enqueue_due_runs()
+
+        queued = set(session.scalars(sa.select(PipelineRun.pipeline_id)))
+    assert queued == set(ids) - {order[1]}

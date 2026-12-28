@@ -267,3 +267,10 @@ A review of the whole project found nine faults in `PostgresSource`. In each, ru
 **Correction:** the section at the top of this file says `numeric-data-types-as-string` needs wal2json 2.3. It needs 2.6: Ubuntu 24.04's 2.5 refuses the option.
 
 **Not verified:** a virtual column under wal2json itself. PostgreSQL 18's own `test_decoding` showed the NULL, and the refusal is tested on PostgreSQL 18. MySQL's `FLOAT` cursor has the same fault as `real` and is not fixed here.
+
+## A watermark is a finite number, and a pipeline switched off CDC still has a slot (2026-12-25)
+
+PostgreSQL sorts `NaN` above every number and has infinities, in `real`, `double precision` and `numeric`. As the highest value read, one became the watermark: the checkpoint can't hold it as JSON, so the run failed, and so did every retry.
+`connectors.base.can_be_a_watermark` leaves them out. Their rows are still copied by the run that reads them, and a capped read passes them.
+
+Deleting a pipeline dropped its slot only while it was `CDC`. One switched to another strategy and deleted before its next run left the slot, which holds the source's log until its disk is full. The delete now asks every source that keeps slots, and warns of one left when the pipeline is on CDC or a kept run of its read by it.

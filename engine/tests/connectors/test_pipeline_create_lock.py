@@ -131,8 +131,10 @@ def test_a_create_through_another_connection_waits_and_then_finds_the_table_take
         schedule_type="MANUAL",
     )
 
+    actor = Principal(kind="user", id=uuid.uuid4(), tenant_id=tenant_id, name="a@example.com", permissions=frozenset())
+
     def create(s):
-        pipelines_service.lock_connections(s, [src2_id, second_id])
+        pipelines_service.lock_connections(s, actor, [src2_id, second_id])
         return pipelines_service.create_pipeline(s, tenant_id, payload, "a@example.com")
 
     waited, outcome = _while_another_request_holds_the_database(engine, tenant_id, src_id, first_id, create)

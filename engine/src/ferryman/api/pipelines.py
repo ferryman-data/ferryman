@@ -1,3 +1,4 @@
+import logging
 import re
 import uuid
 from collections.abc import Iterable
@@ -10,18 +11,19 @@ from zoneinfo import available_timezones
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select
+from sqlalchemy import exists, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.orm import Session
 
 from ferryman import data_loss, jobs
+from ferryman.api import connection_access as access
 from ferryman.api.lookup import conflict, get_in_tenant
 from ferryman.api.places import assert_not_its_source, lock_database, others_writing, target_label
 from ferryman.api.principal import Principal
 from ferryman.api.queued import cancel_queued
 from ferryman.api.schemas import COLUMN_NAME, PipelineCreate, PipelineUpdate, PipelineValidateRequest
 from ferryman.connection_state import disabled_reason, holders
-from ferryman.connectors.base import close_quietly
+from ferryman.connectors.base import BaseSource, close_quietly
 from ferryman.connectors.registry import get_registry
 from ferryman.connectors.validation import (
     accepted_key,
@@ -74,6 +76,8 @@ from ferryman.secrets import Keys, resolve_stored
 from ferryman.slots import unused_slots
 from ferryman.utc import iso
 from ferryman.worker.executor import staging_table_name
+
+log = logging.getLogger(__name__)
 
 
 def _config_row(db: Session, tenant_id: uuid.UUID, cid, role):
@@ -455,10 +459,6 @@ def _next_run(p, last_run) -> dict | None:
     plan = upcoming_run(p, last_run)
     if plan is None:
         return None
-    # A job's step is retried by its job run, or not at all once that has ended: the job's page
-    # says which, and this one promises nothing.
-    if plan.kind == "retry" and last_run is not None and last_run.job_run_id is not None:
-        return None
     return {"at": plan.at.isoformat(), "attempt": plan.attempt, "kind": plan.kind}
 
 
@@ -511,12 +511,14 @@ def holding_connections(db: Session, pipeline_ids: Iterable[uuid.UUID]) -> dict:
 
 
 def _one(db: Session, p) -> dict:
+    last = _latest_runs(db, [p.id]).get(p.id)
     return _serialize(
         p,
-        _latest_runs(db, [p.id]).get(p.id),
+        last,
         *_places(db, [p])[p.id],
         held_by=holding_connections(db, [p.id]).get(p.id),
         job=jobs.job_of_pipeline(db, [p.id]).get(p.id),
+        job_runs_it=jobs.still_runs(db, p, last),
     )
 
 
@@ -532,6 +534,7 @@ def _serialize(
     *,
     held_by=None,
     job=None,
+    job_runs_it=False,
 ) -> dict:
     return {
         "id": str(p.id),
@@ -569,8 +572,9 @@ def _serialize(
         "data_loss_unacknowledged": p.data_loss_unacknowledged or [],
         "status": p.status.value,
         "last_run": _run_summary(last_run),
-        # Nothing is queued for a pipeline its connection holds, whatever its schedule says.
-        "next_run": None if held_by else _next_run(p, last_run),
+        # Nothing is queued for a pipeline its connection holds, whatever its schedule says, nor
+        # for one a job run it was taken out of still runs.
+        "next_run": None if held_by or job_runs_it else _next_run(p, last_run),
         "held_by": held_by,
         "reads_from": reads_from,
         "writes_to": writes_to,
@@ -744,14 +748,19 @@ def _source_stream_problem(
     return None, losses
 
 
-def lock_connections(db: Session, ids: Iterable[uuid.UUID]) -> None:
+def lock_connections(db: Session, actor: Principal, ids: Iterable[uuid.UUID]) -> None:
     # Locked and read afresh, in id order, before the route checks access to them and create
     # reads them: a connection edit locks its row while it works out the pipelines it moves, so
     # a pipeline made meanwhile waits, and is then either among them or made on the new
-    # settings, under the access they now have.
+    # settings, under the access they now have. Access is asked for before the lock too: a request
+    # that will be refused never holds up someone else's edit.
+    ids = set(ids)
+    for connection_id, usable in access.usable_connections(db, actor, ids).items():
+        if not usable:
+            access.require_use(db, actor, uuid.UUID(connection_id))
     db.scalars(
         select(Connection)
-        .where(Connection.id.in_(set(ids)))
+        .where(Connection.tenant_id == actor.tenant_id, Connection.id.in_(ids))
         .order_by(Connection.id)
         .with_for_update()
         .execution_options(populate_existing=True)
@@ -851,7 +860,17 @@ def list_pipelines(db: Session, tenant_id: uuid.UUID, status=None, name: str | N
     places = _places(db, rows)
     held = holding_connections(db, [p.id for p in rows])
     in_job = jobs.job_of_pipeline(db, [p.id for p in rows])
-    return [_serialize(p, latest.get(p.id), *places[p.id], held_by=held.get(p.id), job=in_job.get(p.id)) for p in rows]
+    return [
+        _serialize(
+            p,
+            latest.get(p.id),
+            *places[p.id],
+            held_by=held.get(p.id),
+            job=in_job.get(p.id),
+            job_runs_it=jobs.still_runs(db, p, latest.get(p.id)),
+        )
+        for p in rows
+    ]
 
 
 def _pipeline(db: Session, tenant_id: uuid.UUID, pipeline_id: uuid.UUID, lock=False) -> Pipeline:
@@ -1197,6 +1216,23 @@ def _slot_left(name: str, reason) -> str:
     return f"Replication slot for {name} could not be dropped: {reason}"
 
 
+def _source_keeps_slots(db: Session, row: Pipeline) -> bool:
+    src_row = cast(Connection, db.get(Connection, row.source_config_id))
+    try:
+        return get_registry().source_type(src_row.connector).drop_slots is not BaseSource.drop_slots
+    except KeyError:
+        return row.read_strategy == ReadStrategy.CDC
+
+
+def _read_by_cdc(db: Session, row: Pipeline) -> bool:
+    # Now, or in a run still kept: one switched off CDC keeps its slot until a run after the edit
+    # drops it, and a slot nothing reads holds its source's WAL until the disk is full.
+    if row.read_strategy == ReadStrategy.CDC:
+        return True
+    read_from = PipelineRun.checkpoint_data["lsn"].as_string()
+    return db.scalar(select(exists().where(PipelineRun.pipeline_id == row.id, read_from.is_not(None)))) or False
+
+
 def _cleanup_slots(db: Session, fernet: Keys, row: Pipeline) -> list[str]:
     # Runs after the row is deleted, so this pipeline's own slot is reclaimed, with any other this
     # deployment no longer reads.
@@ -1292,7 +1328,6 @@ def delete_pipeline(
     db.commit()
 
     staging = staging_table_name(row.id)
-    is_cdc = row.read_strategy == ReadStrategy.CDC
     dest = None
     warnings: list[str] = []
     try:
@@ -1348,13 +1383,20 @@ def delete_pipeline(
 
     try:
         _lock_and_recheck(db, pid)
+        keeps_slots = _source_keeps_slots(db, row)
+        had_slot = keeps_slots and _read_by_cdc(db, row)
         _delete_rows(db, row)
     except Exception:
         _restore_status(db, pid, original_status)
         raise
 
-    if is_cdc:
-        warnings.extend(_cleanup_slots(db, fernet, row))
+    if keeps_slots:
+        left = _cleanup_slots(db, fernet, row)
+        if had_slot:
+            warnings.extend(left)
+        elif left:
+            # Most likely one that never was: said to the operator, not to whoever deleted it.
+            log.warning("%s; it has never read by change capture, so it may have none", left[0])
     return warnings
 
 
@@ -1362,6 +1404,15 @@ def delete_pipeline(
 def _delete_rows(db: Session, row: Pipeline) -> None:
     # A subquery, not a list of ids: one bound parameter per run is slow for a long history
     # and fails past the driver's parameter limit.
+    # Runs before their claims, in id order, as everything that takes both does: a claim left by a
+    # worker that went silent after its run ended is one a sweep may be taking.
+    claimed = exists().where(RunClaim.run_id == PipelineRun.id)
+    db.scalars(
+        select(PipelineRun.id)
+        .where(PipelineRun.pipeline_id == row.id, claimed)
+        .order_by(PipelineRun.id)
+        .with_for_update()
+    ).all()
     db.execute(
         sa_delete(RunClaim).where(RunClaim.run_id.in_(select(PipelineRun.id).where(PipelineRun.pipeline_id == row.id)))
     )

@@ -14,6 +14,7 @@ from ferryman.api.schemas import AlertChannelCreate, AlertChannelUpdate
 from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.secret import Secret
+from ferryman.db.session import storable
 from ferryman.errors import SendError
 from ferryman.secrets import Keys
 
@@ -127,7 +128,7 @@ def send_test(db: Session, fernet: Keys, tenant_id: uuid.UUID, channel_id: uuid.
             status="failed" if error else "sent",
             attempts=1,
             next_attempt_at=now,
-            last_error=error,
+            last_error=storable(error) if error else None,
             sent_at=None if error else now,
         )
     )

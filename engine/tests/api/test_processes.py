@@ -181,7 +181,7 @@ def test_a_worker_shows_the_sql_step_it_runs(client, user, api_engine, tenant):
     ] == [expected]
 
 
-def _sql_step(api_engine, tenant_id, status, *, worker_id=None, minutes_ago=5):
+def _sql_step(api_engine, tenant_id, status, *, worker_id=None, minutes_ago=5, scheduled_for=None):
     now = datetime.now(timezone.utc)
     with Session(api_engine) as s:
         job = Job(
@@ -208,6 +208,7 @@ def _sql_step(api_engine, tenant_id, status, *, worker_id=None, minutes_ago=5):
                 status=status,
                 worker_id=worker_id,
                 queued_at=now - timedelta(minutes=minutes_ago),
+                scheduled_for=scheduled_for,
             )
         )
         s.commit()
@@ -224,6 +225,25 @@ def test_the_oldest_wait_is_a_sql_step_s_when_that_is_what_has_waited_longest(cl
     assert (queue["waiting"], queue["sql_steps_waiting"]) == (1, 1)
     waited = now - datetime.fromisoformat(queue["oldest_waiting_since"])
     assert timedelta(minutes=8) < waited < timedelta(minutes=10)
+
+
+def test_a_retry_waits_from_when_it_was_due_not_from_when_it_was_queued(client, user, api_engine, tenant):
+    now = datetime.now(timezone.utc)
+    _run(
+        api_engine,
+        tenant.id,
+        _pipeline(api_engine, tenant.id),
+        RunStatus.QUEUED,
+        minutes_ago=90,
+        scheduled_for=now - timedelta(minutes=3),
+    )
+    _sql_step(api_engine, tenant.id, RunStatus.QUEUED, minutes_ago=90, scheduled_for=now - timedelta(minutes=5))
+    login(client, user)
+
+    queue = client.get("/processes").json()["queue"]
+
+    waited = now - datetime.fromisoformat(queue["oldest_waiting_since"])
+    assert timedelta(minutes=4) < waited < timedelta(minutes=6)
 
 
 def test_a_restarted_worker_s_old_row_does_not_show_the_run_its_successor_holds(client, user, api_engine, tenant):

@@ -29,6 +29,12 @@ def _holds(run, now: datetime | None) -> sa.ColumnElement[bool]:
     return sa.or_(run.status.in_(_HELD), run.releasing_until > (now or datetime.now(timezone.utc)))
 
 
+def waiting_since(run) -> sa.ColumnElement[datetime]:
+    # When a worker could first have claimed a queued run or SQL step attempt: a retry is queued
+    # before it is due, and its backoff is no wait for a worker.
+    return sa.case((run.scheduled_for > run.queued_at, run.scheduled_for), else_=run.queued_at)
+
+
 def may_start(now: datetime | None = None) -> sa.ColumnElement[bool]:
     # For a select from PipelineRun: no connection of the run's pipeline that has a limit already
     # holds that many runs. The worker's candidates and the scheduler's queue age share it; the

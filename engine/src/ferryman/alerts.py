@@ -25,7 +25,7 @@ from ferryman.db.models.alert import AlertChannel, AlertDelivery
 from ferryman.db.models.api_key import ApiKey
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.pipeline_run import PipelineRun
-from ferryman.db.session import rows_changed
+from ferryman.db.session import rows_changed, storable
 from ferryman.enums import PipelineStatus, RunStatus, ScheduleType
 from ferryman.errors import PipelineConfigError, SendError
 from ferryman.latest import latest
@@ -504,13 +504,16 @@ _RETRY_AFTER_MAX_SECONDS = 3600
 
 def deliver_due(session: Session, resolver, public_url: str | None, send=post, limit: int = 20) -> int:
     now = datetime.now(timezone.utc)
-    # In order per channel and pipeline: a failure alert still in its backoff holds back the
+    # In order per channel and pipeline, or job, which a delivery names only in its payload: a failure alert still in its backoff holds back the
     # recovery behind it, which would otherwise arrive first and leave the incident open.
     older = aliased(AlertDelivery)
     waiting_behind = sa.exists().where(
         older.status == "pending",
         older.channel_id == AlertDelivery.channel_id,
-        older.pipeline_id == AlertDelivery.pipeline_id,
+        sa.or_(
+            older.pipeline_id == AlertDelivery.pipeline_id,
+            older.payload[("job", "id")].as_string() == AlertDelivery.payload[("job", "id")].as_string(),
+        ),
         sa.or_(
             older.created_at < AlertDelivery.created_at,
             sa.and_(older.created_at == AlertDelivery.created_at, older.id < AlertDelivery.id),
@@ -526,7 +529,10 @@ def deliver_due(session: Session, resolver, public_url: str | None, send=post, l
     done = 0
     for delivery_id in due:
         # A lease, like a run claim: another scheduler replica's dispatcher skips it, and if
-        # this process dies mid-send it is due again once the lease runs out.
+        # this process dies mid-send it is due again once the lease runs out. Counted from here,
+        # never from the pass's start: a lease the sends before it had already used up let a
+        # second scheduler send the same alert.
+        now = datetime.now(timezone.utc)
         leased = session.execute(
             sa.update(AlertDelivery)
             .where(
@@ -581,7 +587,7 @@ def _deliver(session: Session, delivery_id, resolver, public_url, send) -> None:
         error = None
     if error is not None:
         d.attempts += 1
-        d.last_error = str(error)
+        d.last_error = storable(str(error))
         if error.retry and d.attempts < MAX_ATTEMPTS:
             wait = backoff_seconds(d.attempts)
             if error.retry_after is not None:
