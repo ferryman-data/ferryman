@@ -2,6 +2,7 @@ import json
 import re
 import socket
 import ssl
+import struct
 import threading
 import time
 import uuid
@@ -122,6 +123,17 @@ def _qi(name: str) -> str:
     return "`" + name.replace("`", "``") + "`"
 
 
+def _qf(name: str) -> str:
+    # A quoted name in a statement the driver formats its values into: a % of its own is doubled.
+    return _qi(name).replace("%", "%%")
+
+
+def _selected(name: str, data_type: str) -> str:
+    # The server writes a FLOAT with six digits, another number than it holds: as a double it
+    # writes every digit, the value the binary log carries and a watermark compares with.
+    return f"({_qf(name)} + 0e0)" if data_type == "float" else _qf(name)
+
+
 def _clock_value(value: timedelta):
     # MySQL's TIME is a span from -838:59:59 to 838:59:59. Within a day it is a time of day; past
     # one, or negative, Python's time can't hold it and it keeps the server's text.
@@ -229,14 +241,20 @@ class _Column:
         if isinstance(value, bool):
             raise ValueError
         if t in _INTEGERS or t in ("bigint", "year", "decimal", "numeric", "float", "double", "real"):
-            if isinstance(value, (int, float)):
-                return value
             if isinstance(value, str) and _NUMBER.fullmatch(value):
                 try:
-                    return Decimal(value)
+                    value = Decimal(value)
                 except InvalidOperation:
                     raise ValueError from None
-            raise ValueError
+            elif not isinstance(value, (int, float)):
+                raise ValueError
+            if t == "float":
+                # The column's own nearest value: one saved as the server's six digits is another.
+                try:
+                    return struct.unpack("f", struct.pack("f", value))[0]
+                except OverflowError:
+                    return value
+            return value
         if not isinstance(value, str):
             raise ValueError
         if t == "date":
@@ -312,6 +330,11 @@ def _truncated(query: str, default_schema: str) -> tuple[str, str] | None:
     m = _TRUNCATE.match(_without_comments(query))
     if m is None:
         return None
+    return _named(m, default_schema)
+
+
+def _named(m: re.Match, default_schema: str) -> tuple[str, str]:
+    # The (database, table) that a match of one name, or of two joined by a dot, gives.
     names = [
         tick.replace("``", "`") if tick is not None else double.replace('""', '"') if double is not None else bare
         for tick, double, bare in ((m[1], m[2], m[3]), (m[4], m[5], m[6]))
@@ -319,6 +342,28 @@ def _truncated(query: str, default_schema: str) -> tuple[str, str] | None:
     if names[1] is None:
         return default_schema, cast(str, names[0])
     return cast(str, names[0]), names[1]
+
+
+_NAMES = re.compile(rf"{_IDENT}(?:\s*\.\s*{_IDENT})?")
+_REPLACES = re.compile(
+    r"\s*(?:RENAME\s+TABLE\b|DROP\s+(?:TABLE|DATABASE|SCHEMA)\b|CREATE\s+OR\s+REPLACE\s+TABLE\b"
+    r"|ALTER\s+(?:ONLINE\s+)?(?:IGNORE\s+)?TABLE\b.*?(?:\bRENAME\s+(?!COLUMN\b|INDEX\b|KEY\b)"
+    r"|\b(?:DROP|TRUNCATE|EXCHANGE|CONVERT)\s+PARTITION\b|\bCONVERT\s+TABLE\b|\bIMPORT\s+TABLESPACE\b))",
+    re.IGNORECASE | re.DOTALL,
+)
+_DROPS_DATABASE = re.compile(r"\s*DROP\s+(?:DATABASE|SCHEMA)\b", re.IGNORECASE)
+
+
+def _replaced(query: str, default_schema: str) -> set[tuple[str | None, str]]:
+    # The (database, table) names a logged statement may have put other rows under, or taken rows
+    # from, without logging them: a rename, a drop, a partition dropped, emptied or exchanged. A
+    # dropped database is named (None, database). Empty for any other statement; a word of the
+    # statement's own may be among the names.
+    statement = _without_comments(query, strings=False)
+    if not _REPLACES.match(statement):
+        return set()
+    names = {_named(m, default_schema) for m in _NAMES.finditer(statement)}
+    return {(None, table) for _, table in names} if _DROPS_DATABASE.match(statement) else set(names)
 
 
 def _loads_into(event, names_table: re.Pattern) -> bool:
@@ -657,18 +702,36 @@ class MySqlSource(BaseSource):
             raise PipelineConfigError(f"{database}.{table} has none of the columns the pipeline copies")
         return columns
 
+    def _let_go(self, conn, cur, finished: bool) -> None:
+        # The driver's close of an unbuffered cursor first reads every row still to come: a read
+        # that stops early ends its connection instead, and the server stops sending.
+        if not finished:
+            if cur._result is not None:
+                cur._result.unbuffered_active = False
+            cur.connection = None
+            conn._force_close()
+            return
+        try:
+            cur.close()
+        except Exception:
+            pass
+
     def _rows(self, stream: str, columns: list[_Column], query: str, params: list, operation) -> Iterator[Record]:
         import pymysql
         import pymysql.cursors
 
         # Unbuffered: the driver's default cursor reads the whole table into memory first.
-        cur = self._conn.cursor(pymysql.cursors.SSCursor)
+        conn = self._conn
+        cur = conn.cursor(pymysql.cursors.SSCursor)
+        finished = False
         try:
             try:
-                cur.execute(query, params or None)
+                # Always formatted, with no values too: the names in it have their % doubled.
+                cur.execute(query, params)
                 while True:
                     rows = cur.fetchmany(_FETCH_SIZE)
                     if not rows:
+                        finished = True
                         break
                     for row in rows:
                         yield Record(
@@ -678,15 +741,14 @@ class MySqlSource(BaseSource):
                             operation=operation,
                         )
             except pymysql.err.MySQLError as exc:
+                # The server's own refusal ends the rows: there are none left to read.
+                finished = True
                 unreadable = _unreadable(stream, exc)
                 if unreadable is None:
                     raise
                 raise unreadable from None
         finally:
-            try:
-                cur.close()
-            except Exception:
-                pass
+            self._let_go(conn, cur, finished)
 
     # Reading by batches ---------------------------------------------------------------------------
 
@@ -772,8 +834,10 @@ class MySqlSource(BaseSource):
         database, table = self._locate(stream)
         described = {c.name: c for c in self._describe(database, table)}
         chosen = [described[c] for c in columns]
-        select = ", ".join(f"HEX({_qi(c.name)})" if c.data_type in _HEXED else _qi(c.name) for c in chosen)
-        query = f"SELECT {select} FROM {_qi(database)}.{_qi(table)}"
+        select = ", ".join(
+            f"HEX({_qf(c.name)})" if c.data_type in _HEXED else _selected(c.name, c.data_type) for c in chosen
+        )
+        query = f"SELECT {select} FROM {_qf(database)}.{_qf(table)}"
         params: list = []
         followed = None
         if read is not None:
@@ -783,22 +847,25 @@ class MySqlSource(BaseSource):
                 refused = _not_a_watermark(read.cursor_value, f"{database}.{table}'s {cursor}")
                 mark = self._mark(list(described.values()), cursor, read.cursor_value, refused)
                 operator = ">=" if read.inclusive else ">"
-                query += f" WHERE ({_qi(cursor)} {operator} %s OR {_qi(cursor)} IS NULL)"
+                query += f" WHERE ({_qf(cursor)} {operator} %s OR {_qf(cursor)} IS NULL)"
                 params.append(mark)
         held: list = []
         size = 0
-        cur = self._text_connection().cursor(pymysql.cursors.SSCursor)
+        conn = self._text_connection()
+        cur = conn.cursor(pymysql.cursors.SSCursor)
+        finished = False
         try:
             try:
                 # A cancel that came while the connection was opening had no thread of it to end.
                 if self._canceled.is_set():
                     raise RuntimeError("The read was canceled")
-                cur.execute(query, params or None)
+                cur.execute(query, params)
                 convert = None
                 if followed is not None:
                     convert = pymysql.converters.decoders.get(cur.description[followed][1])
                 while True:
                     rows = cur.fetchmany(_TEXT_FETCH_SIZE)
+                    finished = not rows
                     if rows:
                         by_column = list(zip(*rows))
                         held.append(pa.table([pa.array(values, pa.string()) for values in by_column], names=columns))
@@ -813,18 +880,16 @@ class MySqlSource(BaseSource):
                     if not rows:
                         break
             except pymysql.err.MySQLError as exc:
+                finished = True
                 unreadable = _unreadable(stream, exc)
                 if unreadable is None:
                     raise
                 raise unreadable from None
         finally:
-            try:
-                cur.close()
-            except Exception:
-                pass
+            self._let_go(conn, cur, finished)
 
     def _select(self, database: str, table: str, columns: list[_Column]) -> str:
-        return f"SELECT {', '.join(_qi(c.name) for c in columns)} FROM {_qi(database)}.{_qi(table)}"
+        return f"SELECT {', '.join(_selected(c.name, c.data_type) for c in columns)} FROM {_qf(database)}.{_qf(table)}"
 
     def _mark(self, described: list[_Column], column: str, value, refused: PipelineConfigError):
         found = next((c for c in described if c.name == column), None)
@@ -847,7 +912,7 @@ class MySqlSource(BaseSource):
             # NULL never compares past a watermark; reading such rows again is harmless (writes
             # dedup on the key) and is the only way they are ever copied.
             operator = ">=" if state.inclusive else ">"
-            query += f" WHERE ({_qi(cursor)} {operator} %s OR {_qi(cursor)} IS NULL)"
+            query += f" WHERE ({_qf(cursor)} {operator} %s OR {_qf(cursor)} IS NULL)"
             params.append(mark)
         yield from self._rows(stream, columns, query, params, None)
 
@@ -874,10 +939,10 @@ class MySqlSource(BaseSource):
             # An ENUM or SET sorts by its members' numbers and compares with a value by its text:
             # as text in both, or the read resumes somewhere its own order never reached.
             column = by_name.get(name)
-            return f"CAST({_qi(name)} AS CHAR)" if column and column.data_type in ("enum", "set") else _qi(name)
+            return f"CAST({_qf(name)} AS CHAR)" if column and column.data_type in ("enum", "set") else _qf(name)
 
         c = ordered(cursor)
-        key_list = ", ".join(ordered(k) for k in keys)
+        ordered_keys = [ordered(k) for k in keys]
         resume = state.resume
         watermark = state.cursor_value
         operator = ">=" if state.inclusive else ">"
@@ -895,24 +960,32 @@ class MySqlSource(BaseSource):
                 f"{database}.{table}'s {', '.join([cursor, *keys])}: restart the pipeline from the beginning"
             )
             key_marks = [self._mark(described, k, v, refused) for k, v in zip(keys, resume["key"])]
-            marks = ", ".join(["%s"] * len(keys))
+
+            def after(names: list[str], values: list) -> str:
+                # Past these values, in the order of these columns: a step for each, since MySQL
+                # finds no place in an index from a comparison of rows and walks it from its start.
+                steps = []
+                for i, name in enumerate(names):
+                    steps.append("(" + " AND ".join([*(f"{n} = %s" for n in names[:i]), f"{name} > %s"]) + ")")
+                    params.extend(values[: i + 1])
+                return f"({' OR '.join(steps)})"
+
             if resume["cursor"] is None:
-                among_nulls = f"({c} IS NULL AND ({key_list}) > ({marks}))" if keys else None
+                among_nulls = f"({c} IS NULL AND {after(ordered_keys, key_marks)})" if keys else None
                 if watermark is not None:
                     past = f"{c} {operator} %s"
                     past_params = [self._mark(described, cursor, watermark, refused)]
                 else:
                     past, past_params = f"{c} IS NOT NULL", []
                 where = f"({among_nulls} OR {past})" if among_nulls else past
-                params.extend([*(key_marks if among_nulls else []), *past_params])
+                params.extend(past_params)
             else:
                 mark = self._mark(described, cursor, resume["cursor"], refused)
-                where = f"({c}, {key_list}) > (%s, {marks})" if keys else f"{c} > %s"
-                params.extend([mark, *key_marks])
+                where = after([c, *ordered_keys], [mark, *key_marks])
         query = self._select(database, table, columns)
         if where is not None:
             query += f" WHERE {where}"
-        query += f" ORDER BY {', '.join([c, *(ordered(k) for k in keys)])} LIMIT %s"
+        query += f" ORDER BY {', '.join([c, *ordered_keys])} LIMIT %s"
         params.append(int(cast(int, state.row_limit)))
         count, last = 0, None
         for record in self._rows(stream, columns, query, params, None):
@@ -992,13 +1065,16 @@ class MySqlSource(BaseSource):
 
         end = self._log_end()
         reached = start
-        if _position(*end) > _position(*start):
+        while _position(*end) > _position(*start):
+            replaced = False
             try:
                 server_id = self._server_id(state.slot)
                 key = state.key_columns
                 for record in self._changes(stream, database, table, start, end, key, server_id):
                     if isinstance(record, tuple):
                         reached = record
+                    elif record is None:
+                        replaced = True
                     else:
                         yield record
             except pymysql.err.OperationalError as exc:
@@ -1010,6 +1086,15 @@ class MySqlSource(BaseSource):
                         "restart the pipeline from the beginning"
                     ) from None
                 raise
+            if not replaced or self._canceled.is_set():
+                break
+            # Other rows are in the table now, and the log has none of them: every row it had is
+            # gone, and it is read whole again, from a place in the log taken first.
+            start = reached = self._log_end()
+            yield Record(stream, {}, datetime.now(timezone.utc), Operation.TRUNCATE)
+            columns = self._read_columns(database, table)
+            yield from self._rows(stream, columns, self._select(database, table, columns), [], Operation.INSERT)
+            end = self._log_end()
         if self._canceled.is_set():
             raise RuntimeError("The read was canceled")
         self._position = {"file": reached[0], "pos": reached[1], "server": server}
@@ -1020,9 +1105,12 @@ class MySqlSource(BaseSource):
         # pipeline's own, in the upper half of the range, away from the ids servers are given.
         return 0x80000000 | (int(slot.rsplit("_", 1)[-1][:8], 16) & 0x7FFFFFFF)
 
-    def _changes(self, stream, database, table, start, end, key, server_id) -> Iterator[Record | tuple[str, int]]:
+    def _changes(
+        self, stream, database, table, start, end, key, server_id
+    ) -> Iterator[Record | tuple[str, int] | None]:
         # The table's row events from `start`, in order, until the log passes `end`; between them,
         # each place the read may resume from: the end of a whole transaction, as a (file, position).
+        # None, and no more, where a statement put other rows in the table without logging them.
         from pymysqlreplication import BinLogStreamReader
         from pymysqlreplication.event import (
             ExecuteLoadQueryEvent,
@@ -1040,6 +1128,18 @@ class MySqlSource(BaseSource):
         )
 
         described = {c.name: c for c in self._describe(database, table)}
+        # A server may take names differing only in case for one table (lower_case_table_names): 1
+        # logs them in lower case, and 2 as they were made, which the reader's own filter would miss.
+        [(ignores_case,)] = self._query("SELECT @@lower_case_table_names")
+
+        def folded(name: str) -> str:
+            return name.lower() if ignores_case else name
+
+        place = (folded(database), folded(table))
+
+        def is_ours(schema: str, name: str) -> bool:
+            return (folded(schema), folded(name)) == place
+
         reader = BinLogStreamReader(
             connection_settings={},
             server_id=server_id,
@@ -1051,8 +1151,8 @@ class MySqlSource(BaseSource):
             # exactly and drops the rest without a word, a partial update and a logged LOAD DATA among
             # them. What this loop doesn't know, it passes over itself, and saves no place at.
             filter_non_implemented_events=False,
-            only_schemas=[database],
-            only_tables=[table],
+            only_schemas=None if ignores_case == 2 else [place[0]],
+            only_tables=None if ignores_case == 2 else [place[1]],
             pymysql_wrapper=lambda **kwargs: self._open(**kwargs),
             # Never the reader's is_mariadb: under it the read starts from a GTID state and ignores the
             # file and position, replaying the log from its start on every run (measured on 11.4).
@@ -1092,7 +1192,7 @@ class MySqlSource(BaseSource):
                         )
                     continue
                 if isinstance(event, (WriteRowsEvent, UpdateRowsEvent, DeleteRowsEvent)):
-                    if event.schema == database and event.table == table:
+                    if is_ours(event.schema, event.table):
                         if in_xa:
                             # Logged when the transaction was prepared: whether it commits or rolls
                             # back comes later, and anywhere in the log.
@@ -1134,7 +1234,14 @@ class MySqlSource(BaseSource):
                             raise as_statement()
                     elif words[:1] and words[0] in ("COMMIT", "ROLLBACK") and len(words) == 1:
                         open_transaction = False
-                    if _truncated(query, default) == (database, table):
+                    if any(
+                        folded(name) == place[0] if schema is None else is_ours(schema, name)
+                        for schema, name in _replaced(query, default or "")
+                    ):
+                        yield None
+                        return
+                    truncated = _truncated(query, default)
+                    if truncated is not None and is_ours(*truncated):
                         yield Record(stream, {}, datetime.now(timezone.utc), Operation.TRUNCATE)
                 elif isinstance(event, (XidEvent, XAPrepareEvent, RotateEvent)):
                     # A transaction never runs from one file into the next.
@@ -1279,7 +1386,27 @@ class MySqlSource(BaseSource):
         database, table = self._locate(stream)
         if self._is_table(database, table) is False:
             problems.append(f"{stream} is a view; CDC reads a table's changes")
+        cascades = self._query(
+            "SELECT constraint_name FROM information_schema.referential_constraints "
+            "WHERE constraint_schema = %s AND table_name = %s "
+            "AND (delete_rule IN ('CASCADE', 'SET NULL') OR update_rule IN ('CASCADE', 'SET NULL')) "
+            "ORDER BY constraint_name",
+            (database, table),
+        )
+        if cascades and not self._logs_cascades():
+            names = ", ".join(name for (name,) in cascades)
+            problems.append(
+                f"{stream}'s foreign key {names} changes its rows by itself (ON DELETE or ON UPDATE with CASCADE or "
+                "SET NULL), and the server writes no such change to the binary log. Read the table with FULL_LOAD, "
+                "make the key RESTRICT, or use MySQL 9.6 or later, which logs them"
+            )
         return problems
+
+    def _logs_cascades(self) -> bool:
+        # MySQL 9.6 carries a foreign key's cascade out where it is logged, unless told to leave it
+        # to InnoDB as before (innodb_native_foreign_keys). An older server and MariaDB lack the setting.
+        rows = self._query("SHOW GLOBAL VARIABLES LIKE 'innodb_native_foreign_keys'")
+        return bool(rows) and rows[0][1].upper() == "OFF"
 
     def extracted_full_snapshot(self) -> bool:
         return self._full_snapshot

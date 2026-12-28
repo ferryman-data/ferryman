@@ -267,6 +267,21 @@ def mysql_config(_mysql_container):
 
 
 @pytest.fixture(scope="session")
+def _mysql_folding_container():
+    # A server that takes names differing only in case for one table, as MySQL on Windows does.
+    container = _mysql_server("mysql:8.4", "--lower-case-table-names=1")
+    try:
+        yield container
+    finally:
+        container.stop()
+
+
+@pytest.fixture
+def mysql_folding_config(_mysql_folding_container):
+    return _mysql_database(_mysql_folding_container)
+
+
+@pytest.fixture(scope="session")
 def _mariadb_container():
     container = _mysql_server("mariadb:11.4", "--log-bin")
     try:
