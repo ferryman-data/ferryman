@@ -61,8 +61,10 @@ _SERVER_TEXT = "SET LOCAL DateStyle = 'ISO, YMD'"
 _CHANGE_TEXT = ("SET DateStyle = 'ISO, YMD'", "SET IntervalStyle = 'postgres'", "SET bytea_output = 'hex'")
 _CDC_POLL_TIMEOUT = 1.0
 # A batch CDC run streams until it reads back the marker it wrote when it started. The
-# deadline only bounds a run whose decoding has stalled (e.g. a huge transaction on another
-# table); such a run checkpoints what it actually received and the next run resumes there.
+# deadline only bounds a stream that has gone silent (a huge transaction on another table):
+# anything received puts it off, or a transaction that takes longer than this to send would be
+# begun again by every run. A run that got further checkpoints what it received and the next
+# resumes there; one that got nowhere fails, since the next would get no further.
 _CDC_DRAIN_TIMEOUT = 900.0
 # A drain's walsender lets go of the slot a moment after the client closes, later still while
 # it is decoding a large transaction. The next drain waits this long for it before it reads
@@ -475,9 +477,10 @@ class PostgresSource(BaseSource):
         else:
             yield from self._extract_query(stream, state)
 
-    def _yield_rows(self, stream, query, params, operation, cursor_name, refused=None) -> Iterator[Record]:
+    def _yield_rows(self, stream, query, operation, cursor_name, refused=None) -> Iterator[Record]:
         # refused: the error for a watermark, or a capped run's position, whose kind the column
-        # can't be compared with, when one is bound (_check_marks has cast each to its column).
+        # can't be compared with, when the query holds one (_check_marks has cast each to its
+        # column). Its values are literals, never bound: binding would read a % in a name as its own.
         cur = self._conn.cursor(name=cursor_name)
         cur.itersize = _EXTRACT_ITERSIZE
         try:
@@ -487,7 +490,7 @@ class PostgresSource(BaseSource):
                 # message quoting the value. A bound value that cast to its column alone but
                 # can't be compared with it (an integer watermark against a column now text)
                 # fails here too, the query quoting it.
-                cur.execute(query, params or None)
+                cur.execute(query)
             except psycopg2.errors.DataError as exc:
                 raise _unreadable(stream, exc) from None
             except (psycopg2.errors.UndefinedFunction, psycopg2.errors.DatatypeMismatch):
@@ -672,7 +675,8 @@ class PostgresSource(BaseSource):
         # At most row_limit rows, in (cursor, key) order with NULL cursors last, where a plain
         # ascending index has them (NULLS FIRST can't use one, and every run would sort the
         # rest of the table): strictly after where the last capped run stopped, else from the
-        # watermark. Past every non-NULL cursor come the NULLs, in key order.
+        # watermark. Past every non-NULL cursor come the NULLs, in key order: a query of their own
+        # beside the rest's, since `past the mark OR IS NULL` walks the index from its start.
         self._resume = None
         schema_name, table = self._locate(stream)
         cursor = state.cursor_column
@@ -680,36 +684,47 @@ class PostgresSource(BaseSource):
         c = sql.Identifier(cursor)
         key_list = sql.SQL(", ").join(sql.Identifier(k) for k in keys)
         resume = state.resume
-        params: list = []
         read_from = resume is not None or state.cursor_value is not None
         kinds = self._kinds(schema_name, table) if read_from else {}
 
-        def marks_of(names: list[str]) -> sql.Composable:
-            return sql.SQL(", ").join(_mark(kinds, n, sql.Placeholder()) for n in names)
+        def marks_of(names: list[str], values: list) -> sql.Composable:
+            return sql.SQL(", ").join(_mark(kinds, n, sql.Literal(v)) for n, v in zip(names, values))
 
+        nulls = sql.SQL("{} IS NULL").format(c)
+        wheres: list[sql.Composable | None] = [None]
         if resume is None:
-            where = None
             if state.cursor_value is not None:
                 operator = sql.SQL(">=") if state.inclusive else sql.SQL(">")
-                where = sql.SQL("({c} {op} {mark} OR {c} IS NULL)").format(c=c, op=operator, mark=marks_of([cursor]))
-                params.append(state.cursor_value)
+                past = sql.SQL("{} {} {}").format(c, operator, marks_of([cursor], [state.cursor_value]))
+                wheres = [past, nulls]
         elif resume["cursor"] is None:
-            where = sql.SQL("({c} IS NULL AND ({keys}) > ({marks}))").format(c=c, keys=key_list, marks=marks_of(keys))
-            params.extend(resume["key"])
+            past = sql.SQL("({}) > ({})").format(key_list, marks_of(keys, resume["key"]))
+            wheres = [sql.SQL("{} AND {}").format(nulls, past)]
         else:
             columns = sql.SQL(", ").join(sql.Identifier(n) for n in [cursor, *keys])
-            where = sql.SQL("(({columns}) > ({marks}) OR {c} IS NULL)").format(
-                columns=columns, c=c, marks=marks_of([cursor, *keys])
-            )
-            params.extend([resume["cursor"], *resume["key"]])
+            wheres = [
+                sql.SQL("({}) > ({})").format(columns, marks_of([cursor, *keys], [resume["cursor"], *resume["key"]])),
+                nulls,
+            ]
         order = sql.SQL(", ").join([sql.SQL("{} NULLS LAST").format(c)] + [sql.Identifier(k) for k in keys])
-        query = sql.SQL("SELECT {} FROM {}.{}").format(
-            self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
-        )
-        if where is not None:
-            query += sql.SQL(" WHERE ") + where
-        query += sql.SQL(" ORDER BY {} LIMIT %s").format(order)
-        params.append(state.row_limit)
+        ordered = sql.SQL(" ORDER BY {} LIMIT {}").format(order, sql.Literal(state.row_limit))
+        parts = [
+            sql.SQL("SELECT {} FROM {}.{}").format(
+                self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
+            )
+            + _where([where] if where is not None else [])
+            + ordered
+            for where in wheres
+        ]
+        query = parts[0]
+        if len(parts) > 1:
+            # The server merges the two in order, and stops both at the limit.
+            query = (
+                sql.SQL("SELECT * FROM (")
+                + sql.SQL(" UNION ALL ").join(sql.SQL("({})").format(part) for part in parts)
+                + sql.SQL(") parts")
+                + ordered
+            )
         refused: PipelineConfigError | None
         if resume is not None:
             values = [resume["cursor"], *resume["key"]]
@@ -721,11 +736,11 @@ class PostgresSource(BaseSource):
         else:
             refused = _not_a_watermark(state.cursor_value, f"{schema_name}.{table}'s {cursor}")
             marks = [(cursor, state.cursor_value)]
-        if not params[:-1]:
+        if resume is None and state.cursor_value is None:
             refused = None
         self._check_marks(schema_name, table, marks, refused)
         count, last = 0, None
-        for record in self._yield_rows(stream, query, params, None, "dr_extract", refused):
+        for record in self._yield_rows(stream, query, None, "dr_extract", refused):
             count += 1
             last = record.data
             yield record
@@ -755,7 +770,7 @@ class PostgresSource(BaseSource):
             try:
                 for column, value in marks:
                     if column in types:
-                        cur.execute(sql.SQL("SELECT CAST(%s AS {})").format(sql.SQL(types[column])), (value,))
+                        cur.execute(sql.SQL("SELECT CAST({} AS {})").format(sql.Literal(value), sql.SQL(types[column])))
             except psycopg2.errors.DataError:
                 self._conn.rollback()
                 raise refused from None
@@ -778,7 +793,6 @@ class PostgresSource(BaseSource):
         query = sql.SQL("SELECT {} FROM {}.{}").format(
             self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
         )
-        params: list = []
         refused = None
         if state and state.cursor_value is not None:
             operator = sql.SQL(">=") if state.inclusive else sql.SQL(">")
@@ -787,12 +801,11 @@ class PostgresSource(BaseSource):
             query = query + sql.SQL(" WHERE ({col} {op} {mark} OR {col} IS NULL)").format(
                 col=sql.Identifier(state.cursor_column),
                 op=operator,
-                mark=_mark(self._kinds(schema_name, table), state.cursor_column, sql.Placeholder()),
+                mark=_mark(self._kinds(schema_name, table), state.cursor_column, sql.Literal(state.cursor_value)),
             )
-            params.append(state.cursor_value)
             refused = _not_a_watermark(state.cursor_value, f"{schema_name}.{table}'s {state.cursor_column}")
             self._check_marks(schema_name, table, [(state.cursor_column, state.cursor_value)], refused)
-        yield from self._yield_rows(stream, query, params, None, "dr_extract", refused)
+        yield from self._yield_rows(stream, query, None, "dr_extract", refused)
 
     def _snapshot(self, stream: str) -> Iterator[Record]:
         schema_name, table = self._locate(stream)
@@ -800,7 +813,7 @@ class PostgresSource(BaseSource):
             self._select_list(), sql.Identifier(schema_name), sql.Identifier(table)
         )
         # Tagged INSERT so apply_changes upserts the pre-existing rows on the PK.
-        yield from self._yield_rows(stream, query, [], Operation.INSERT, "dr_cdc_snapshot")
+        yield from self._yield_rows(stream, query, Operation.INSERT, "dr_cdc_snapshot")
 
     def _extract_cdc(self, stream: str, state: ChangeRead) -> Iterator[Record]:
         schema_name, table = self._locate(stream)
@@ -820,23 +833,37 @@ class PostgresSource(BaseSource):
         with self._conn.cursor() as cur:
             cur.execute(
                 "SELECT (pg_current_wal_lsn() - '0/0'::pg_lsn)::bigint, s.slot_name IS NOT NULL, "
-                "(s.confirmed_flush_lsn - '0/0'::pg_lsn)::bigint "
+                "(s.confirmed_flush_lsn - '0/0'::pg_lsn)::bigint, "
+                # A column of Postgres 13's: NULL from an earlier one, through the row's JSON.
+                "coalesce(to_jsonb(s) ->> 'wal_status' = 'lost', false) "
                 "FROM (SELECT 1) one LEFT JOIN pg_replication_slots s ON s.slot_name = %s",
                 (slot,),
             )
-            log_end, slot_exists, confirmed = cur.fetchone()
+            log_end, slot_exists, confirmed, lost = cur.fetchone()
         self._conn.rollback()
 
-        repl = psycopg2.connect(connection_factory=LogicalReplicationConnection, **self._connect_kwargs())
+        # Idle for as long as a first snapshot takes, which a firewall between forgets and a server
+        # may end: probed every minute, and never opened after it, when a cloud credential's
+        # token may have expired.
+        repl = psycopg2.connect(
+            connection_factory=LogicalReplicationConnection,
+            keepalives_idle=60,
+            keepalives_interval=10,
+            keepalives_count=6,
+            **self._connect_kwargs(),
+        )
         # A second connection to the checked address is not thereby to the checked server.
         check_server(repl, self._endpoint, replication=True)
         try:
             rcur = repl.cursor()
             for setting in _CHANGE_TEXT:
                 rcur.execute(setting)
-            # A position past the end of the server's log is another server's (the database was
+            if self._conn.server_version >= 140000:
+                rcur.execute("SET idle_session_timeout = 0")
+            # A slot the server has given up on (max_slot_wal_keep_size) never streams again, and a
+            # position past the end of the server's log is another server's (the database was
             # moved or restored). A slot told it delivers nothing until the log grows past it.
-            if confirmed is not None and confirmed > log_end:
+            if lost or (confirmed is not None and confirmed > log_end):
                 rcur.drop_replication_slot(slot)
                 slot_exists, confirmed = False, None
             if not slot_exists:
@@ -891,10 +918,20 @@ class PostgresSource(BaseSource):
             # Changes arrive in commit order, so any position received (a message's
             # data_start, or a keepalive's wal_end) is a safe resume point: every transaction
             # committing before it has already been delivered. Only those are checkpointed.
-            reached = max(resume_lsn, confirmed or 0)
+            began = reached = max(resume_lsn, confirmed or 0)
             deadline = time.monotonic() + _CDC_DRAIN_TIMEOUT
-            while time.monotonic() < deadline:
+            while True:
                 msg = rcur.read_message()
+                if msg is not None or rcur.wal_end > reached:
+                    deadline = time.monotonic() + _CDC_DRAIN_TIMEOUT
+                elif time.monotonic() >= deadline:
+                    if reached == began and not self._full_snapshot:
+                        raise RuntimeError(
+                            f"The source sent no change for {int(_CDC_DRAIN_TIMEOUT // 60)} minutes, and the run got no "
+                            f"further than the last one. The server is probably still decoding one very large "
+                            f"transaction"
+                        )
+                    break
                 if msg is None:
                     reached = max(reached, rcur.wal_end)
                     select.select([repl], [], [], _CDC_POLL_TIMEOUT)
@@ -979,12 +1016,9 @@ class PostgresSource(BaseSource):
                 if not set(columns) - data.keys() or set(old) >= set(columns):
                     return
                 where = sql.SQL(" AND ").join(
-                    sql.SQL("{} = {}").format(sql.Identifier(k), sql.Placeholder()) for k in old
+                    sql.SQL("{} = {}").format(sql.Identifier(k), sql.Literal(data[k])) for k in old
                 )
-                cur.execute(
-                    sql.SQL("SELECT * FROM {} WHERE {} LIMIT 1").format(table_ident, where),
-                    [data[k] for k in old],
-                )
+                cur.execute(sql.SQL("SELECT * FROM {} WHERE {} LIMIT 1").format(table_ident, where))
                 row = cur.fetchone()
                 # The row's own columns, not the run's list: they may have changed since.
                 found = [d.name for d in cur.description]
@@ -1035,13 +1069,19 @@ class PostgresSource(BaseSource):
 
     def cdc_prerequisite_problems(self, stream: str) -> list[str]:
         with self._conn.cursor() as cur:
-            # output_plugin_libraries only exists from Postgres 16.15; missing_ok gives NULL.
+            # output_plugin_libraries only exists from Postgres 16.15; missing_ok gives NULL. A user
+            # who may not read it is refused by the server, so it isn't asked: a slot it stops
+            # says so itself.
             cur.execute(
                 "SELECT current_setting('wal_level'), "
-                "current_setting('output_plugin_libraries', true), "
-                "(SELECT rolreplication OR rolsuper FROM pg_roles WHERE rolname = current_user)"
+                "CASE WHEN pg_has_role(current_user, 'pg_read_all_settings', 'member') "
+                "THEN current_setting('output_plugin_libraries', true) END, "
+                # On Amazon RDS nobody holds the attribute: members of rds_replication may replicate.
+                "(SELECT rolreplication OR rolsuper OR EXISTS (SELECT 1 FROM pg_roles g "
+                "WHERE g.rolname = 'rds_replication' AND pg_has_role(current_user, g.oid, 'member')) "
+                "FROM pg_roles WHERE rolname = current_user), pg_is_in_recovery()"
             )
-            wal_level, plugins, can_replicate = cur.fetchone()
+            wal_level, plugins, can_replicate, replica = cur.fetchone()
             schema_name, table = self._locate(stream)
             cur.execute(
                 "SELECT c.oid, c.relkind = 'p', EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhparent = c.oid) "
@@ -1062,6 +1102,8 @@ class PostgresSource(BaseSource):
         if self.copied_columns is not None:
             virtual = [c for c in virtual if c in self.copied_columns]
         problems = []
+        if replica:
+            problems.append("the source is a read replica, which CDC can't read; connect to the primary server")
         if wal_level != "logical":
             problems.append(
                 f"wal_level is {wal_level!r} on the source; CDC needs 'logical' (set it and restart the server)"
@@ -1071,7 +1113,9 @@ class PostgresSource(BaseSource):
                 "output_plugin_libraries on the source does not include wal2json; add it and reload the configuration"
             )
         if not can_replicate:
-            problems.append("the source user needs the REPLICATION attribute for CDC")
+            problems.append(
+                "the source user needs the REPLICATION attribute for CDC (on Amazon RDS, the rds_replication role)"
+            )
         if partitioned or has_children:
             # The log names the table that holds the row, so none of its changes name this one.
             parts = "partitions" if partitioned else "the tables that inherit from it"

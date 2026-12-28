@@ -119,7 +119,8 @@ def test_cdc_passes_add_tables_to_wal2json(monkeypatch):
 
     normal = MagicMock()
     ncur = normal.cursor.return_value.__enter__.return_value
-    ncur.fetchone.side_effect = [(False,), (99999, True, 1)]  # the slot is free, and exists
+    ncur.fetchone.side_effect = [(False,), (99999, True, 1, False)]  # the slot is free, and exists
+    normal.server_version = 160000
     src._conn = normal
 
     nonce = MagicMock(hex="n")
@@ -158,7 +159,7 @@ def _mocked_drain(monkeypatch, active, start_error=None):
             asked.append("active")
             return (active[min(asked.count("active"), len(active)) - 1],)
         asked.append("position")
-        return (99999, True, 1)
+        return (99999, True, 1, False)
 
     ncur.fetchone.side_effect = fetchone
     src._conn = normal
@@ -167,7 +168,9 @@ def _mocked_drain(monkeypatch, active, start_error=None):
     monkeypatch.setattr(pgmod, "_CDC_SLOT_POLL", 0)
     repl = MagicMock()
     rcur = repl.cursor.return_value
+    normal.server_version = 160000
     rcur.start_replication.side_effect = start_error
+    rcur.wal_end = 0
     rcur.read_message.return_value = MagicMock(
         data_start=1,
         payload='{"action":"M","transactional":false,"prefix":"ferryman","content":"dr_slot_x:n"}',
@@ -630,3 +633,84 @@ def test_the_identity_is_what_a_delete_carries(cdc_pg_config):
     _exec(cdc_pg_config, "DELETE FROM public.wide")
     changes, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="wide")
     assert [set(r.data) for r in changes] == [identity] == [{"a"}]
+
+
+def test_a_role_that_may_replicate_on_rds_passes(cdc_pg_config):
+    _exec(
+        cdc_pg_config,
+        "DROP ROLE IF EXISTS reader",
+        "DROP ROLE IF EXISTS rds_replication",
+        "CREATE ROLE reader LOGIN PASSWORD 'pw'",
+        "CREATE TABLE public.t (id int PRIMARY KEY)",
+    )
+    reader = {**cdc_pg_config, "user": "reader", "password": "pw"}
+    assert any("REPLICATION attribute" in p for p in _problems(reader, "t"))
+    _exec(cdc_pg_config, "CREATE ROLE rds_replication")
+    assert any("REPLICATION attribute" in p for p in _problems(reader, "t"))
+    _exec(cdc_pg_config, "GRANT rds_replication TO reader")
+    assert _problems(reader, "t") == []
+    _exec(cdc_pg_config, "DROP ROLE reader", "DROP ROLE rds_replication")
+
+
+def test_a_slot_the_server_gave_up_on_is_made_again_with_a_snapshot(cdc_pg_config):
+    _exec(cdc_pg_config, "CREATE TABLE public.t (id int PRIMARY KEY)", "INSERT INTO public.t VALUES (1)")
+    _, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="t")
+    _exec(
+        cdc_pg_config,
+        "INSERT INTO public.t VALUES (2)",
+        "ALTER SYSTEM SET max_slot_wal_keep_size = '1MB'",
+        "SELECT pg_reload_conf()",
+    )
+    try:
+        for _ in range(4):
+            _exec(
+                cdc_pg_config,
+                "CREATE TABLE IF NOT EXISTS public.filler (x int)",
+                "INSERT INTO public.filler VALUES (1)",
+                "SELECT pg_switch_wal()",
+            )
+        _exec(cdc_pg_config, "CHECKPOINT")
+        conn = psycopg2.connect(**cdc_pg_config)
+        with conn.cursor() as cur:
+            cur.execute("SELECT wal_status FROM pg_replication_slots WHERE slot_name = %s", (SLOT,))
+            assert cur.fetchone() == ("lost",)
+        conn.close()
+        records, cp, full = _drain_full(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
+        assert full and sorted(r.data["id"] for r in records) == [1, 2]
+        _exec(cdc_pg_config, "INSERT INTO public.t VALUES (3)")
+        records, _ = _drain(cdc_pg_config, {"slot": SLOT, "lsn": cp["lsn"]}, stream="t")
+        assert [r.data["id"] for r in records] == [3]
+    finally:
+        _exec(cdc_pg_config, "ALTER SYSTEM RESET max_slot_wal_keep_size", "SELECT pg_reload_conf()")
+
+
+def test_a_stream_that_keeps_arriving_outlasts_the_deadline(cdc_pg_config, monkeypatch):
+    import time
+
+    import ferryman.connectors.sources.postgres as pgmod
+
+    _exec(cdc_pg_config, "CREATE TABLE public.t (id int PRIMARY KEY)")
+    _, cp = _drain(cdc_pg_config, {"slot": SLOT}, stream="t")
+    _exec(cdc_pg_config, "INSERT INTO public.t SELECT generate_series(1, 40)")
+    monkeypatch.setattr(pgmod, "_CDC_DRAIN_TIMEOUT", 2.0)
+    src = PostgresSource()
+    src.connect(cdc_pg_config)
+    try:
+        read = []
+        for record in src.extract("t", read_of({"slot": SLOT, "lsn": cp["lsn"]})):
+            read.append(record.data["id"])
+            time.sleep(0.1)
+    finally:
+        src.close()
+    assert read == list(range(1, 41))
+
+
+def test_a_run_the_server_sends_nothing_fails(monkeypatch):
+    import ferryman.connectors.sources.postgres as pgmod
+
+    src, rcur, _ = _mocked_drain(monkeypatch, [False])
+    rcur.read_message.return_value = None
+    monkeypatch.setattr(pgmod, "_CDC_DRAIN_TIMEOUT", 0.05)
+    monkeypatch.setattr(pgmod.select, "select", lambda *a: None)
+    with pytest.raises(RuntimeError, match="got no further than the last one"):
+        list(src.extract("t", read_of({"slot": "dr_slot_x", "lsn": 5})))
