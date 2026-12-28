@@ -2081,6 +2081,45 @@ class AzureSqlDestination(WarehouseDestination):
             )
 
     @staticmethod
+    def _respelled(final_cols: dict, pk) -> list[str]:
+        # The text key columns whose collation may take two spellings for one key: never our own
+        # tables', which compare bytes.
+        return [
+            c
+            for c in pk
+            if _base(final_cols[c]["type"]) in _TEXT and "_BIN" not in (final_cols[c]["collation"] or "").upper()
+        ]
+
+    def _refuse_a_key_of_another_row(self, final, final_cols, pk, latest, seek, staging="", live="") -> None:
+        # The same for a key staged alone, whose other spelling an earlier run wrote. With
+        # `staging`, a spelling some change in it names has had its say there: a key changed to
+        # another case of itself is a delete of the one and an insert of the other. `live` leaves
+        # out the table's rows marked deleted, whose key another row may take.
+        text = self._respelled(final_cols, pk)
+        if not text:
+            return
+
+        def spelled(expr: str) -> str:
+            return f"CONVERT(varbinary(900), RTRIM({expr}))"
+
+        named = ""
+        if staging:
+            same = [f"{self._convert(f's.{_qi(c)}', final_cols[c])} = f.{_qi(c)}" for c in pk]
+            same += [f"{spelled(self._convert(f's.{_qi(c)}', final_cols[c]))} = {spelled(f'f.{_qi(c)}')}" for c in text]
+            named = f" AND NOT EXISTS (SELECT 1 FROM {staging} s WHERE {' AND '.join(same)})"
+        apart = " OR ".join(f"{spelled(f'f.{_qi(c)}')} <> {spelled(f'l.{_qi(c)}')}" for c in text)
+        if self._rows(
+            f"SELECT TOP 1 1 FROM {latest} l JOIN {final} f{seek} ON {self._match(pk)} WHERE ({apart}){live}{named}"
+        ):
+            raise PipelineConfigError(
+                f"The source has a row whose key ({', '.join(pk)}) differs only in case or accents from the key of a "
+                f"row already in the destination table, whose collation takes them for one key, so the table's row "
+                f"would be lost. Give the table's key a collation that tells them apart ({_KEY_COLLATION} tells case "
+                f"apart). If it is one row whose key the source spells another way now, change the key in the table "
+                f"to match"
+            )
+
+    @staticmethod
     def _hinted(*hints: str) -> str:
         given = [hint for hint in hints if hint]
         return f" WITH ({', '.join(given)})" if given else ""
@@ -2235,9 +2274,15 @@ class AzureSqlDestination(WarehouseDestination):
                 deleted = 0
                 if write_mode == WriteMode.REPLACE:
                     deleted = self._truncate_counted(final)
+                elif not removes_rows(write_mode, delete_strategy):
+                    # A write that removes rows has every row of the source: the table's other
+                    # spelling is of a row that is gone.
+                    self._refuse_a_key_of_another_row(final, final_cols, pk, latest, seek)
                 updated = 0
                 if write_mode == WriteMode.MERGE:
-                    sets = [f"{_qi(c)} = l.{_qi(c)}" for c in data_cols if c not in pk]
+                    # The key too where another spelling matches it, or the row keeps the old one.
+                    written_cols = [c for c in data_cols if c not in pk] + self._respelled(final_cols, pk)
+                    sets = [f"{_qi(c)} = l.{_qi(c)}" for c in written_cols]
                     sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
                     sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
                     if delete_strategy == DeleteStrategy.SOFT_DELETE:
@@ -2245,7 +2290,7 @@ class AzureSqlDestination(WarehouseDestination):
                         sets.append(f"{_qi(_CURATED_DELETED)} = NULL")
                     differs = self._differs(
                         final_cols,
-                        {c: f"l.{_qi(c)}" for c in data_cols if c not in pk},
+                        {c: f"l.{_qi(c)}" for c in written_cols},
                         revives=delete_strategy == DeleteStrategy.SOFT_DELETE,
                     )
                     if differs:
@@ -2358,6 +2403,11 @@ class AzureSqlDestination(WarehouseDestination):
                     f", CASE WHEN EXISTS (SELECT 1 {inner}) THEN 1 ELSE 0 END AS {flag}"
                 )
             self._latest(staging_table, final_cols, data_cols, pk, where, extra)
+            removes = delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE)
+            if not (removes and (full_snapshot or truncated_at is not None)):
+                live_rows = f" AND f.{deleted_col} IS NULL" if soft else ""
+                self._refuse_a_key_of_another_row(final, final_cols, pk, "#dr_latest", seek, staging, live_rows)
+            written_cols = update_cols + self._respelled(final_cols, pk)
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 removed = self._run(
@@ -2380,7 +2430,7 @@ class AzureSqlDestination(WarehouseDestination):
                 return f"CASE WHEN l.{sent_flags[c]} = 1 THEN l.{_qi(f'_dr_value_{i}')} ELSE {current} END"
 
             live = "(l._dr_operation IS NULL OR l._dr_operation <> 'DELETE')"
-            sets = [f"{_qi(c)} = {value(c, f'f.{_qi(c)}')}" for c in update_cols]
+            sets = [f"{_qi(c)} = {value(c, f'f.{_qi(c)}')}" for c in written_cols]
             sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
             sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
             if soft:
@@ -2390,7 +2440,7 @@ class AzureSqlDestination(WarehouseDestination):
             # column not copied) writes nothing.
             differs = self._differs(
                 final_cols,
-                {c: value(c, f"f.{_qi(c)}") for c in update_cols},
+                {c: value(c, f"f.{_qi(c)}") for c in written_cols},
                 revives=soft,
             )
             updated = (

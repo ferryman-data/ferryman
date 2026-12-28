@@ -374,7 +374,7 @@ Ferryman creates the schema and the table if they are missing, adds and widens c
 | `numeric` without precision | `decimal(38,18)` |
 | JSON, arrays and types SQL Server has no match for (`interval`, `inet`, enums) | text |
 
-A text key column is `nvarchar(450)` with a binary collation, so `abc` and `ABC` are two keys, as at the source. A table that existed before the pipeline keeps the collation of its key. If that collation ignores case or accents, and two source rows have keys that differ only in that way, the run stops as a configuration error, because one row would overwrite the other.
+A text key column is `nvarchar(450)` with a binary collation, so `abc` and `ABC` are two keys, as at the source. A table that existed before the pipeline keeps the collation of its key. If that collation ignores case or accents, and two source rows have keys that differ only in that way, the run stops as a configuration error, because one row would overwrite the other. The same happens when the table already holds the other spelling from an earlier run. If the source only changed how it spells the key, change the key in the table to match, or run a `FULL_LOAD` with `HARD_DELETE`.
 
 **Identity columns**
 
