@@ -2,6 +2,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
 from ferryman.cli.files import (
     SECRET_PLACEHOLDER,
@@ -478,3 +479,22 @@ def test_a_number_json_cannot_carry_is_refused(tmp_path, number):
     assert _problems(tmp_path) == [
         f"{path}: document 1: a value is not text, a number, true, false, a list or a mapping"
     ]
+
+
+@pytest.mark.parametrize("text", ["14:30", "1:30:00.5", "010", "1_000", "0x1F", "0b11", "1e3", "+"])
+def test_what_is_not_a_plain_number_is_the_text_it_was_written_as(text):
+    # An unquoted 14:30 was 870, and 010 was 8.
+    from ferryman.cli.files import _Loader
+
+    assert yaml.load(f"at: {text}", Loader=_Loader) == {"at": text}  # noqa: S506
+
+
+def test_a_plain_number_is_a_number_and_what_dump_leaves_bare_reads_back():
+    from ferryman.cli.files import _Loader
+
+    def read(text):
+        return yaml.load(text, Loader=_Loader)  # noqa: S506
+
+    assert read("[0, 12, -3, +4, 1.5, -0.25, 1.0e+20, 2.]") == [0, 12, -3, 4, 1.5, -0.25, 1e20, 2.0]
+    values = [0, -7, 10**20, 0.1, 1e20, 1e-9, -2.5e300, True, None, "14:30", "010", "1e3", "12", "1.5", "0x1F", "no"]
+    assert read(yaml.safe_dump(values)) == values
