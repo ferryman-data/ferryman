@@ -518,7 +518,7 @@ def _one(db: Session, p) -> dict:
         *_places(db, [p])[p.id],
         held_by=holding_connections(db, [p.id]).get(p.id),
         job=jobs.job_of_pipeline(db, [p.id]).get(p.id),
-        job_runs_it=jobs.still_runs(db, p, last),
+        job_runs_it=bool(jobs.still_run(db, [p])),
     )
 
 
@@ -860,6 +860,7 @@ def list_pipelines(db: Session, tenant_id: uuid.UUID, status=None, name: str | N
     places = _places(db, rows)
     held = holding_connections(db, [p.id for p in rows])
     in_job = jobs.job_of_pipeline(db, [p.id for p in rows])
+    run_by_jobs = jobs.still_run(db, rows)
     return [
         _serialize(
             p,
@@ -867,7 +868,7 @@ def list_pipelines(db: Session, tenant_id: uuid.UUID, status=None, name: str | N
             *places[p.id],
             held_by=held.get(p.id),
             job=in_job.get(p.id),
-            job_runs_it=jobs.still_runs(db, p, latest.get(p.id)),
+            job_runs_it=p.id in run_by_jobs,
         )
         for p in rows
     ]
