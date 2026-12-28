@@ -78,6 +78,9 @@ livenessProbe:
     path: /livez
     port: {{ .port }}
   periodSeconds: 10
+  # Kubernetes waits 1 second unless told: a worker busy with a batch can take longer to answer,
+  # and three late answers restart it with its run.
+  timeoutSeconds: 10
   failureThreshold: 3
 readinessProbe:
   httpGet:
