@@ -7,10 +7,13 @@ tag="ferryman-web:check-$$"
 net="ferryman-web-check-$$"
 up="$net-upstream"
 web="$net-web"
+down="$net-down"
+body=$(mktemp)
 fail=0
 
 cleanup() {
-  docker rm -f "$web" "$up" >/dev/null 2>&1 || true
+  rm -f "$body"
+  docker rm -f "$web" "$up" "$down" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
   docker rmi "$tag" >/dev/null 2>&1 || true
 }
@@ -34,6 +37,13 @@ import http.server
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         body = ("upstream saw " + self.path).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def do_POST(self):
+        took = len(self.rfile.read(int(self.headers["Content-Length"])))
+        body = ("upstream took " + str(took)).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -86,6 +96,21 @@ for path in / /pipelines/abc /favicon.svg /assets/nope.js; do
 done
 check "index is still not cached" "no-cache" "$(curl -sI "$base/" | tr -d '\r' | grep -i '^cache-control' || true)"
 check "the API's answers get no policy from the proxy" "none" "$(curl -sI "$base/api/health" | tr -d '\r' | grep -ci '^content-security-policy' | sed 's/^0$/none/' || true)"
+# The largest job is over nginx's default limit of 1 MB for a request.
+head -c 6000000 /dev/zero | tr '\0' 'a' >"$body"
+check "a large job reaches the API" "upstream took 6000000" "$(curl -s --data-binary "@$body" "$base/api/jobs")"
+# The same image in front of an API that is down (a port nothing listens on).
+docker run -d --name "$down" -e API_UPSTREAM="http://127.0.0.1:9" -p 127.0.0.1::8080 "$tag" >/dev/null
+down_base="http://127.0.0.1:$(docker port "$down" 8080/tcp | head -1 | sed 's/.*://')"
+for _ in $(seq 1 60); do
+  curl -s -o /dev/null "$down_base/" && break
+  sleep 1
+done
+check "the API being down is a 502" "502" "$(curl -s -o /dev/null -w '%{http_code}' "$down_base/api/health")"
+curl -s -o /dev/null "$down_base/api/auth/sso/callback?code=late-code&state=late-state"
+logged=$(docker logs "$down" 2>&1)
+check "the API being down is in the error log" "/api/health" "$(grep '\[error\]' <<<"$logged" || true)"
+check "the sso callback's code is in no log then either" "none" "$(grep -c 'late-code' <<<"$logged" | sed 's/^0$/none/' || true)"
 uid=$(docker exec "$web" id -u)
 check "runs unprivileged" "ok" "$([[ "$uid" != 0 ]] && echo ok || echo "uid $uid")"
 

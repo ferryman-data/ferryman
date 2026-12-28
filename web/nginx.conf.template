@@ -8,6 +8,13 @@ server {
     listen 8080;
     root /usr/share/nginx/html;
 
+    # The largest request the API takes is a job: 50 steps of 100,000 characters of SQL each
+    # (schemas.MAX_JOB_STEPS, SqlText), 5 MB as plain text and more with its line breaks escaped.
+    client_max_body_size 10m;
+    # The API answers some requests only once a customer's database has (a delete that drops a
+    # table, a connection's check): given up on, they went on in the API and the page said failed.
+    proxy_read_timeout 300s;
+
     location /api/ {
         proxy_pass ${API_UPSTREAM}/;
         proxy_set_header Host $host;
@@ -16,9 +23,12 @@ server {
     }
 
     # Where the identity provider sends the browser back after single sign-on, with the code and
-    # the state in the query. Proxied as /api/ is, the query included; logged without it.
+    # the state in the query. Proxied as /api/ is, the query included; logged without it, and with
+    # no line in the error log, which has only the one format: nginx writes the whole request there
+    # when the API can't be reached. Any other request says that the API is down.
     location = /api/auth/sso/callback {
         access_log /var/log/nginx/access.log no_query;
+        error_log /var/log/nginx/error.log emerg;
         proxy_pass ${API_UPSTREAM}/auth/sso/callback;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
