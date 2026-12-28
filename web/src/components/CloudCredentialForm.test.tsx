@@ -87,6 +87,14 @@ describe('CloudCredentialForm', () => {
     )
   })
 
+  it('drops the secret typed for one cloud when the other is chosen', () => {
+    signInAs('ADMIN')
+    renderForm()
+    type('Client secret', 'azure-secret')
+    fireEvent.click(screen.getByRole('radio', { name: /Amazon Web Services/ }))
+    expect(screen.getByLabelText(/^Secret access key/)).toHaveValue('')
+  })
+
   // After both radios, the boxes read as part of "Everyone who can create connections".
   it('lists the teams under the choice they belong to', async () => {
     signInAs('ADMIN')

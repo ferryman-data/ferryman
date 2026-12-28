@@ -370,6 +370,31 @@ describe('ConnectionForm single page', () => {
     expect(within(group).getByRole('radio', { name: 'require' })).toBeChecked()
   })
 
+  it('shows the default a connection saved without a setting runs on, and changes nothing by it', () => {
+    const mssql = {
+      id: 'c1',
+      name: 'erp',
+      roles: ['source'],
+      connector: 'azuresql',
+      database_key: 'c1',
+      access_teams: null,
+      cloud_credential: null,
+      usable: true,
+      config: { server: 'sql.example.net' },
+    } as Connection
+    render(<ConnectionForm catalog={azure} existing={mssql} onCreated={() => {}} onCancel={() => {}} />)
+    expect(screen.getByRole('switch', { name: /encrypt/i })).toBeChecked()
+    expect(screen.getByRole('switch', { name: /trust server certificate/i })).not.toBeChecked()
+    // Not taken for a change of the settings, which asks for the secrets again.
+    expect(screen.queryByText(/Re-enter the/)).toBeNull()
+  })
+
+  it("never offers its fields to the browser's saved sign-in to Ferryman", () => {
+    pick(catalog, 'postgres')
+    expect(screen.getByLabelText(/^Password/)).toHaveAttribute('autocomplete', 'new-password')
+    expect(screen.getByLabelText(/^User/)).toHaveAttribute('autocomplete', 'off')
+  })
+
   it('edit mode prefills, blanks the secret, and shows no picker or Change', () => {
     const existing: Connection = {
       id: 'c1',

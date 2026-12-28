@@ -438,9 +438,14 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
   const isToggleProp = (prop: JsonSchemaProp) =>
     Boolean(prop.enum && prop.enum.length === 2 && prop.enum.every((v) => v === 'yes' || v === 'no'))
 
+  // What a choice shows: a setting this connection was saved without runs on its default, which is
+  // the one to show. Shown only: written into the settings it would read as a change of one, which
+  // asks for every secret again.
+  const choiceOf = (key: string, prop: JsonSchemaProp) => config[key] || String(prop.default ?? '')
+
   const renderField = (key: string, prop: JsonSchemaProp) => {
     if (isToggleProp(prop)) {
-      const on = (config[key] ?? '') === 'yes'
+      const on = choiceOf(key, prop) === 'yes'
       return (
         <div key={key} className="field toggle-field">
           <span className="toggle-text">
@@ -475,7 +480,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
               id={fieldId(key)}
               describedBy={describedBy(key, prop)}
               required={required.includes(key)}
-              value={config[key] ?? ''}
+              value={choiceOf(key, prop)}
               options={choices.map((opt) => ({ value: opt, label: opt || 'Default' }))}
               onChange={(v) => setConfig((c) => ({ ...c, [key]: v }))}
             />
@@ -499,7 +504,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
           {choices.length <= SEGMENTED_MAX ? (
             <Segmented
               name={key}
-              value={config[key] ?? ''}
+              value={choiceOf(key, prop)}
               options={choices.map((opt) => ({ value: opt, label: opt || 'Default' }))}
               onChange={(v) => setConfig((c) => ({ ...c, [key]: v }))}
             />
@@ -511,7 +516,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                     type="radio"
                     name={key}
                     value={opt}
-                    checked={(config[key] ?? '') === opt}
+                    checked={choiceOf(key, prop) === opt}
                     onChange={() => setConfig((c) => ({ ...c, [key]: opt }))}
                   />
                   {opt || 'Default'}
@@ -555,6 +560,8 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
             id={fieldId(key)}
             aria-describedby={describedBy(key, prop)}
             type={inputType(prop)}
+            // A browser offered to fill these with the sign-in to Ferryman itself.
+            autoComplete={inputType(prop) === 'password' ? 'new-password' : 'off'}
             value={config[key] ?? ''}
             placeholder={placeholder}
             onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
@@ -671,6 +678,7 @@ export default function ConnectionForm({ catalog, onCreated, onCancel, existing 
                 aria-label={label}
                 aria-describedby={describedBy(key, prop)}
                 type="password"
+                autoComplete="new-password"
                 value={config[key] ?? ''}
                 placeholder={secretKept ? '•••••••• unchanged' : undefined}
                 onChange={(e) => setConfig((c) => ({ ...c, [key]: e.target.value }))}
