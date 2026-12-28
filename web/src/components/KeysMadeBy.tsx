@@ -9,6 +9,7 @@ export default function KeysMadeBy({ userId }: { userId: string }) {
   const can = useCan()
   const mayView = can('api_keys:view')
   const [names, setNames] = useState<string[] | null>(null)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     if (!mayView) return
@@ -16,10 +17,14 @@ export default function KeysMadeBy({ userId }: { userId: string }) {
     api
       .listApiKeys()
       .then((keys) => {
-        if (live) setNames(keys.filter((k) => k.created_by_id === userId && !k.expired).map((k) => k.name))
+        if (!live) return
+        setNames(keys.filter((k) => k.created_by_id === userId && !k.expired).map((k) => k.name))
+        setFailed(false)
       })
       .catch(() => {
-        if (live) setNames(null)
+        if (!live) return
+        setNames(null)
+        setFailed(true)
       })
     return () => {
       live = false
@@ -30,6 +35,13 @@ export default function KeysMadeBy({ userId }: { userId: string }) {
     return (
       <p className="muted small" role="note">
         API keys this user created keep working; someone who can see API keys should review them.
+      </p>
+    )
+  if (failed)
+    return (
+      <p className="muted small" role="note">
+        Any API keys this user created keep working, and they could not be loaded here.{' '}
+        <Link to={`/admin/api-keys?created_by=${encodeURIComponent(userId)}`}>Review them</Link>.
       </p>
     )
   if (!names || names.length === 0) return null

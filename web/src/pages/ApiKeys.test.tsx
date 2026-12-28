@@ -278,6 +278,23 @@ describe('API keys', () => {
     expect(within(shown).getByLabelText('New API key')).toHaveValue('drk_rotated-secret')
   })
 
+  it('says when rotating took a restricted connection off the key', async () => {
+    signInAs('ADMIN')
+    stub([key({ connection_ids: ['c1', 'c2'] })])
+    vi.spyOn(api, 'rotateApiKey').mockResolvedValue({
+      ...key({ connection_ids: ['c1'] }),
+      token: 'drk_rotated-secret',
+    })
+    renderPage()
+    fireEvent.click(within(await rowOf('ci-deploy')).getByRole('button', { name: 'Rotate ci-deploy' }))
+    expect(screen.getByRole('dialog', { name: 'Rotate API key' })).toHaveTextContent(
+      "A restricted connection you can't use is taken off its list.",
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Rotate key' }))
+    const shown = await screen.findByRole('dialog', { name: 'Copy your new API key' })
+    expect(shown).toHaveTextContent('It no longer uses one restricted connection it was given')
+  })
+
   it('keeps the rotate dialog open with the reason when the server refuses', async () => {
     signInAs('ADMIN')
     stub()
@@ -303,6 +320,14 @@ describe('API keys', () => {
     fireEvent.click(screen.getByLabelText('Filter by creator'))
     fireEvent.click(await screen.findByRole('option', { name: 'Anyone' }))
     expect(await screen.findByText('mine', { selector: 'td.grow button' })).toBeInTheDocument()
+  })
+
+  it('does not say the person named has no keys before the list arrives', async () => {
+    signInAs('ADMIN')
+    vi.spyOn(api, 'listApiKeys').mockReturnValue(new Promise(() => {}))
+    renderPage('/admin/api-keys?created_by=u2')
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
+    expect(screen.queryByText(/No working or expired keys/)).toBeNull()
   })
 
   it('says when the person named has no keys, and offers all of them', async () => {

@@ -66,4 +66,15 @@ describe('KeysMadeBy', () => {
     ).toBeInTheDocument()
     expect(list).not.toHaveBeenCalled()
   })
+
+  it('still warns, with the way to review them, when the keys could not be loaded', async () => {
+    signInAs('ADMIN')
+    vi.spyOn(api, 'listApiKeys').mockRejectedValue(new Error('down'))
+    renderNote()
+    expect(await screen.findByText(/Any API keys this user created keep working/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Review them' })).toHaveAttribute(
+      'href',
+      '/admin/api-keys?created_by=u2',
+    )
+  })
 })
