@@ -1,5 +1,118 @@
 # Changelog
 
+## [0.69.0](https://github.com/ferryman-data/ferryman/compare/v0.68.0...v0.69.0) (2026-12-29)
+
+
+### ⚠ BREAKING CHANGES
+
+* a pipeline into a SQL Server table whose key ignores case or accents now stops with a configuration error when two source rows have keys that differ only in that way. Give the key a collation that tells them apart, or correct the rows at the source.
+* a CDC pipeline on a MySQL or MariaDB table that a foreign key changes with CASCADE or SET NULL now stops with a configuration error, unless the server is MySQL 9.6 or later. Read the table with FULL_LOAD, or make the foreign key RESTRICT. A pipeline with a FLOAT column needs a restart from the beginning to correct the values already copied.
+* **scheduler:** Migration 0065 adds the column pipeline_runs.job_deleted. Run `alembic upgrade head` (the migrate step) when upgrading.
+* a UUID column of a Parquet file arrived as text with quotation marks around it. Rows already copied keep them until they are read again. If such a column is a pipeline's key, empty the destination table and restart the pipeline from the beginning, or each row is kept twice.
+* a folder whose files hold doubles in some and bigint or decimal values in others now types that column numeric, not double precision. A destination that can't hold every numeric (SQL Server, Delta, Snowflake) asks for that loss to be accepted before the next run writes. A full load that meets a number its column's type can't hold stops with a configuration error where it used to round.
+* a PostgreSQL CDC pipeline now stops as a configuration error on a partitioned table or one other tables inherit from, on a primary key that is deferrable or that uses an index's INCLUDE columns unless the table has another replica identity that covers it, and on a virtual generated column it copies. Its runs succeeded before while changes were missing. Read such a table with FULL_LOAD or INCREMENTAL, or change the table as the message says.
+
+### Bug fixes
+
+* **alerts:** send a job's alerts in order, and none twice after a slow pass ([219ee24](https://github.com/ferryman-data/ferryman/commit/219ee2468c02a12150139905d96aa769be4b4b23))
+* **api:** count no sign-in attempt that the database's outage ended ([da536b2](https://github.com/ferryman-data/ferryman/commit/da536b257467f820f7206483249bc3a84937d1d9))
+* **api:** drop the slot of a pipeline deleted after it was switched off CDC ([1909d7e](https://github.com/ferryman-data/ferryman/commit/1909d7eb3f1fd28c5c03e91e95d2469939177772))
+* **api:** give back only the sign-in attempt that the outage ended ([23945ca](https://github.com/ferryman-data/ferryman/commit/23945cabcc19cb7843e52caeaebba154eceee490))
+* **api:** name a secret store's connections only to someone who may see connections ([9a93832](https://github.com/ferryman-data/ferryman/commit/9a938326c179db6de7444e10f1f23b581e8b8b90))
+* **api:** never give a user a role as it is edited or deleted ([7321f50](https://github.com/ferryman-data/ferryman/commit/7321f507196470d5d12ffc00ff31b6d57a94cf4f))
+* **api:** read a moved connection's old secrets after its lock is let go ([1f14d99](https://github.com/ferryman-data/ferryman/commit/1f14d99338fadc7e24add6584723dec5faba75d5))
+* **api:** refuse a sign-on provider's malformed answer instead of failing ([42e61be](https://github.com/ferryman-data/ferryman/commit/42e61be27e8ffdf93da6d5e7ca540176a6bc6e1a))
+* **api:** send the security headers with a 500, and refuse a cloud credential's taken name ([a8caf64](https://github.com/ferryman-data/ferryman/commit/a8caf648be1f83f0e3f2bba21c62db55dbcee64e))
+* check the use of a connection when a key's addresses change and when it is deleted ([791fde1](https://github.com/ferryman-data/ferryman/commit/791fde18087a5a042183233980701cf080e88aaf))
+* **cli:** finish an apply whose delete outlasts its request, and say how to replace an unmanaged pipeline ([6d73063](https://github.com/ferryman-data/ferryman/commit/6d730637ccb71aacd7e45039c71a36f9eb90adb6))
+* **cli:** read only plain digits in a file as a number ([2d1ea9c](https://github.com/ferryman-data/ferryman/commit/2d1ea9cc446825250ad8bdbf9919d50be97e43bd))
+* compare an incremental read's watermark with a real column as a real ([1d57d80](https://github.com/ferryman-data/ferryman/commit/1d57d8089abebb764ab61676e86c120d5fe784a7))
+* copy MySQL rows whose changes the binary log doesn't show ([06cddde](https://github.com/ferryman-data/ferryman/commit/06cddde487048b237212a16fe38039da1962de59))
+* count sign-in attempts by IPv6 network, and refuse a NUL in an email ([bbe6db5](https://github.com/ferryman-data/ferryman/commit/bbe6db575457ab338582fc7a3f5670e2d045f6c4))
+* count the rows of a partitioned table keyed by a column named held ([0ca0eff](https://github.com/ferryman-data/ferryman/commit/0ca0effdbab546aef795b2510dc88d52244fe973))
+* **engine:** count a retry's wait for a worker from when it was due ([16437db](https://github.com/ferryman-data/ferryman/commit/16437db2d3d7eec19549eabb965bf90936c39bdc))
+* **engine:** delete a pipeline without deadlocking with the sweep of its claims ([ecc39e7](https://github.com/ferryman-data/ferryman/commit/ecc39e74adfb4f079d303f9abee1c3947bfdc0af))
+* **engine:** keep a numeric past a double's range as a watermark ([ec27549](https://github.com/ferryman-data/ferryman/commit/ec27549025cdd51bdbe4e5d5751b01e402efcc74))
+* **engine:** keep the run a pipeline's SLA is measured from ([d5829e9](https://github.com/ferryman-data/ferryman/commit/d5829e9c8be970a3d48dbc1b3e0af561a3f8f62a))
+* **engine:** never keep a NaN or an infinite number as a watermark ([d93e9e6](https://github.com/ferryman-data/ferryman/commit/d93e9e6fddecedca3bd84e9f79248c2d5aa61c11))
+* **engine:** record a failure whose message holds a NUL ([351d5b4](https://github.com/ferryman-data/ferryman/commit/351d5b4a6d0dd3437dcf40725a18ee512e0a1166))
+* **engine:** run no cleanup while the pipeline's row is locked ([c87ff7f](https://github.com/ferryman-data/ferryman/commit/c87ff7fa716726e477587207176ffdadb207af2d))
+* escape names and errors in Slack alerts ([fbd7d57](https://github.com/ferryman-data/ferryman/commit/fbd7d57d4933ced018798ab032dccd04c89698ea))
+* finish a large transaction under PostgreSQL CDC, and replace a slot the server gave up on ([32d5a61](https://github.com/ferryman-data/ferryman/commit/32d5a616da08268b355d005be35e98bfe0e48da9))
+* follow PostgreSQL changes after a database moves to another server ([1613dc4](https://github.com/ferryman-data/ferryman/commit/1613dc45acb703a32e9bd2a6a81f222d701549fc))
+* give the Helm chart's liveness probe ten seconds ([ce187b1](https://github.com/ferryman-data/ferryman/commit/ce187b17ede5d8dd12cda046884b0715042d34e5))
+* **jobs:** check access before holding a SQL step's connection ([54b4ee5](https://github.com/ferryman-data/ferryman/commit/54b4ee549f4609c7f30c3f7def84bd04b0bd5b80))
+* **jobs:** fail a job run whose queued step's pipeline was disabled ([3d8f4ca](https://github.com/ferryman-data/ferryman/commit/3d8f4ca4f0f53cd400e0e8b122c931e49fd87e83))
+* **jobs:** hold a SQL step's connection while its job is saved ([454d37c](https://github.com/ferryman-data/ferryman/commit/454d37c49623cdf63a92a34e0b8559bc18efc9f8))
+* keep a byte order mark that starts a PostgreSQL text value ([fb49c5b](https://github.com/ferryman-data/ferryman/commit/fb49c5b86267ea399ebe40ab44c8194789ab26e7))
+* keep a connection's settings and a row's values out of a run's error ([e3a4ec5](https://github.com/ferryman-data/ferryman/commit/e3a4ec50cbe28a3af62ad3cf8eb6906fb8754d41))
+* keep a Delta column whose type changes between a timestamp and a number ([1536b37](https://github.com/ferryman-data/ferryman/commit/1536b37fcc56a1f4ee12ede8c26e4557bd265d93))
+* keep a row's values out of a run's error when the connection drops after a refused insert or COPY ([e1845d5](https://github.com/ferryman-data/ferryman/commit/e1845d557f309a4b4bb7dc26c1f7da15ad68db0d))
+* keep a row's values out of a run's error when the connection drops as PostgreSQL refuses it ([8bc29da](https://github.com/ferryman-data/ferryman/commit/8bc29da4947916ad0f198009294aa978018d3cad))
+* keep an Admin when two demote or delete each other at once ([9e3b30c](https://github.com/ferryman-data/ferryman/commit/9e3b30c7eda760ba1801574aa67876908a11c9e4))
+* keep every value a PostgreSQL trigger can put in an error out of a run's ([1ee3c81](https://github.com/ferryman-data/ferryman/commit/1ee3c816c4d64eb85ab596c71551852b655654ec))
+* keep the restart of a pipeline enabled while its table was being dropped ([0a63042](https://github.com/ferryman-data/ferryman/commit/0a63042484f4e38e8280e94e97e3baee7395e534))
+* keep the web container's address free when the stack runs many workers ([6bf2ea0](https://github.com/ferryman-data/ferryman/commit/6bf2ea06a8b7396cd072b6aac4ffa44c819dfb4a))
+* keep the words of a PostgreSQL trigger's refusal out of a run's error ([8065a2b](https://github.com/ferryman-data/ferryman/commit/8065a2bb95ab8e2f8bff413ffe3d4c6deb9b7973))
+* list every CDC requirement in the wizard ([0c94769](https://github.com/ferryman-data/ferryman/commit/0c94769e9a20a9a5fcdeb319aceb0111add72e3d))
+* list the folder when the change feed has stopped ([efbb338](https://github.com/ferryman-data/ferryman/commit/efbb338f169a06ca66681b627f6d5d2eb6113312))
+* never let the delete of one spelling of a SQL Server key take another's row ([1ba0472](https://github.com/ferryman-data/ferryman/commit/1ba047274361bc50be9837901ffcd235606068fc))
+* open the Delta table in the folder a name with # or ? says ([d5ce09e](https://github.com/ferryman-data/ferryman/commit/d5ce09eefc14bda002d4f2284a60d3c50b9cce30))
+* read a composite that holds bytes the same in a CDC snapshot and its changes ([f534981](https://github.com/ferryman-data/ferryman/commit/f5349810d33426076c07b90b7555cedbfe300aaa))
+* read a Delta table that was deleted and written again whole under CDC ([9d21897](https://github.com/ferryman-data/ferryman/commit/9d2189757851b5ef93848096fbe05b78595f149d))
+* read a MySQL table whole after a partition's tablespace is imported ([45d78c0](https://github.com/ferryman-data/ferryman/commit/45d78c08be8bed03932865430f378c34a1cebb9f))
+* read an S3 object whose upload took longer than ten minutes ([59b3bfa](https://github.com/ferryman-data/ferryman/commit/59b3bfac520d3ee48e52ba7f9d6b4ef30ddbd669))
+* read bytes, dates and intervals in a PostgreSQL change as they are ([a4342e6](https://github.com/ferryman-data/ferryman/commit/a4342e6f47cf288d231276b46c3193b5b4996c19))
+* read every file after a large upload a restart goes back to ([8a9f616](https://github.com/ferryman-data/ferryman/commit/8a9f61659615550968ebab199413ae11044a131f))
+* read rows appended to a blob the change feed found ([c7d535d](https://github.com/ferryman-data/ferryman/commit/c7d535d855d399c2efb70199a91671af1a1b36a7))
+* read the last rows once under a SQL Server datetime cursor, and list a schema named db_ ([551ae97](https://github.com/ferryman-data/ferryman/commit/551ae97efe3cf17b1f4fe20a022bc04ce05f148b))
+* refuse a Delta read on S3 that the environment would change ([fe86793](https://github.com/ferryman-data/ferryman/commit/fe86793e64c1f0aefab51c4baf7d9f6ef8acb2de))
+* refuse a key that a SQL Server table holds in another case from an earlier run ([8b53fb7](https://github.com/ferryman-data/ferryman/commit/8b53fb72de44850c4d082dfe75d91d614813f62d))
+* refuse a Parquet file with two columns of one name ([6c71ab6](https://github.com/ferryman-data/ferryman/commit/6c71ab63850803d6da05fbe88dfed49d25c7bcb7))
+* refuse a seed password that the app itself would refuse ([e7f2bf2](https://github.com/ferryman-data/ferryman/commit/e7f2bf2bd7c0c8d6eda6e35ce7462d96eb2821ef))
+* refuse CDC on a PostgreSQL table whose changes the log can't give ([437d6f9](https://github.com/ferryman-data/ferryman/commit/437d6f92b1699fc1d86f1b576fbbd306407ae037))
+* refuse ferryman apply --prune on a directory with no documents ([bbd3611](https://github.com/ferryman-data/ferryman/commit/bbd36114e02b67319b44b1c4587411022c258632))
+* refuse keys that a SQL Server table's collation takes for one ([515df30](https://github.com/ferryman-data/ferryman/commit/515df30e0fd19944739f67a89d69825106d6dc0e))
+* refuse or widen a number in a folder of files that its column would round ([f16c969](https://github.com/ferryman-data/ferryman/commit/f16c96959abdfcda25f84d6c287b9e04f01d5003))
+* reload a pipeline whose table a refused delete had dropped ([c08e7b1](https://github.com/ferryman-data/ferryman/commit/c08e7b116fc922f65d66e4e484b8fe9fd19e0ff7))
+* retry a run whose file store failed for a moment, and read long CSV values ([eb27485](https://github.com/ferryman-data/ferryman/commit/eb27485e6621a8501623af85d10d6a5bc53f74f1))
+* run migrations with a percent sign in the database password ([0111abd](https://github.com/ferryman-data/ferryman/commit/0111abd46e8ce8017101dbd59fbe7ac9a9add82c))
+* **scheduler:** carry on a capped read a pause stopped between parts ([78402ed](https://github.com/ferryman-data/ferryman/commit/78402ed658f66a1b55cd04d6c02d0043873f4d23))
+* **scheduler:** hold a resumed pipeline while a job run still owes its first step ([40ef081](https://github.com/ferryman-data/ferryman/commit/40ef081eb3bf24aee958dc12e1dbebab57437613))
+* **scheduler:** leave a pipeline to the job run that still owes its step ([3103d93](https://github.com/ferryman-data/ferryman/commit/3103d9304485d4f37709bebd12ef1055fd51ddac))
+* **scheduler:** never plan a retry on a set time's slot ([2c942c6](https://github.com/ferryman-data/ferryman/commit/2c942c6f021611b04546c87e0ffade0c92f71745))
+* **scheduler:** one pipeline deleted during a tick ends no other's schedule ([b256ab7](https://github.com/ferryman-data/ferryman/commit/b256ab76407cba0a0806f6596f8eecfc74dfc209))
+* **scheduler:** run the set times a canceled retry was waiting past ([d4145d9](https://github.com/ferryman-data/ferryman/commit/d4145d92017e6b7760f1afaf65f58626392da6f1))
+* **scheduler:** schedule a pipeline taken out of a job, and leave a deleted job's ([beee038](https://github.com/ferryman-data/ferryman/commit/beee03818e53498cbb7967d783f6bd1ae0132305))
+* **scheduler:** take a dead worker's run back without deadlocking with a cancel ([692d17c](https://github.com/ferryman-data/ferryman/commit/692d17c3616a06523724c8dc10825e5e81565d81))
+* **web:** a tooltip shows after what the pointer rested on was replaced ([18ce67a](https://github.com/ferryman-data/ferryman/commit/18ce67a3cf8b16f92d1176d754779862c136b1b0))
+* **web:** hold a form's save while a number box shows what it hasn't applied ([bbedb7e](https://github.com/ferryman-data/ferryman/commit/bbedb7e58f22e0f0a2397247c8c7f50057c0abbe))
+* **web:** keep following a run when the API is slow ([8e8aa45](https://github.com/ferryman-data/ferryman/commit/8e8aa45d0ed021460b789c7c92e556d1a935556a))
+* **web:** keep lists and pages to what the server last said ([76cda20](https://github.com/ferryman-data/ferryman/commit/76cda20abd0dc357c8d4041e19487af4552be147))
+* **web:** keep the caret where it is in a list's filter ([350938c](https://github.com/ferryman-data/ferryman/commit/350938ce0641b84245b7dc1a2446451e04dd47c4))
+* **web:** keep the page when a part of it fails to show ([246ae7b](https://github.com/ferryman-data/ferryman/commit/246ae7b8d15fe9e18926a3959575685a1ae50eab))
+* **web:** let a date be typed into From and To ([efcc0f5](https://github.com/ferryman-data/ferryman/commit/efcc0f59a2d6cbf2236ee8570ef160751da96f7f))
+* **web:** say a pending restart's watermark digit for digit ([d69e7c3](https://github.com/ferryman-data/ferryman/commit/d69e7c3838a629e8537463e9dca5d6638808c7c0))
+* **web:** say what rotating a key and removing its maker leave behind ([a7f3702](https://github.com/ferryman-data/ferryman/commit/a7f370293b7c93ab4e6667756d9ac50c906a9c93))
+* **web:** say why a request failed when its answer has no words ([c001ea4](https://github.com/ferryman-data/ferryman/commit/c001ea48a724dcc91f21bde8dd696520b1ffd699))
+* **web:** show a connection's settings as they run, and keep browser sign-ins out ([827080c](https://github.com/ferryman-data/ferryman/commit/827080c391f5068e21b3604befa54216b47e74b5))
+* **web:** take a job over 1 MB, and wait for a slow answer ([691251d](https://github.com/ferryman-data/ferryman/commit/691251d83965512ee678bcca065c04a45b14ad22))
+* **web:** take the largest job in any language ([2e4f158](https://github.com/ferryman-data/ferryman/commit/2e4f15812c2427a6464c26ee6b8053da056c94e6))
+* **web:** wait for a slow poll as long as nginx does ([d181cc6](https://github.com/ferryman-data/ferryman/commit/d181cc64dbccb5d247896919f05799d0da70bbfc))
+* write a Parquet UUID without quotes ([9542e5e](https://github.com/ferryman-data/ferryman/commit/9542e5e537132b295503230c2b63b15a4bbb0ef9))
+* write into a PostgreSQL table that is partitioned, has an identity key or is in another encoding ([0c1c98e](https://github.com/ferryman-data/ferryman/commit/0c1c98ece82e7d3fdd3a2314b8dd8dd2ebf9115f))
+
+
+### Performance
+
+* **scheduler:** read the running jobs' steps once a pass ([ed23bcc](https://github.com/ferryman-data/ferryman/commit/ed23bccc83f09b02d574b26a037fa05fe44fa20a))
+
+
+### Design
+
+* **web:** a job's schedule is a figure, its parameters a line ([9bb177a](https://github.com/ferryman-data/ferryman/commit/9bb177ac14e273a04379dcc44d3292fb2c643394))
+* **web:** a loading page's bars stand inside its cards ([249fbce](https://github.com/ferryman-data/ferryman/commit/249fbced0fc4d116b9dac2dd09e34ebf1849ef00))
+
 ## [0.68.0](https://github.com/ferryman-data/ferryman/compare/v0.67.1...v0.68.0) (2026-12-22)
 
 
