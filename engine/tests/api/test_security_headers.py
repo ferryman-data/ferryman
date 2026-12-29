@@ -40,3 +40,15 @@ def test_the_session_cookie_is_same_site_lax_and_http_only(client, user):
 def test_an_api_answer_gets_no_content_security_policy(client):
     # The docs pages send their own (test_docs_pages); the SPA's is the web image's to send.
     assert "content-security-policy" not in client.get("/livez").headers
+
+
+def test_an_error_nothing_handled_carries_them_too(new_client, user, mocker):
+    from fastapi.testclient import TestClient
+
+    from ferryman.api import auth
+
+    mocker.patch.object(auth, "authenticate", side_effect=RuntimeError("secret words"))
+    c = TestClient(new_client().app, raise_server_exceptions=False, headers={"X-Requested-With": "XMLHttpRequest"})
+    r = c.post("/auth/login", json={"email": user.email, "password": user.password})
+    assert (r.status_code, r.json()) == (500, {"detail": "Internal Server Error"})
+    assert {name: r.headers.get(name) for name in _EXPECTED} == _EXPECTED

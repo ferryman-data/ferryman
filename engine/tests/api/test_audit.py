@@ -406,3 +406,13 @@ def test_a_failing_audit_write_does_not_fail_the_action(client, user, mocker):
 
     assert r.status_code == 200
     assert r.json()["status"] == "PAUSED"
+
+
+def test_a_time_with_no_zone_is_utc_whatever_the_database_session_is_set_to(client, user, mocker):
+    # As the runs list reads one: handed over bare, PostgreSQL reads it in its session's zone.
+    from datetime import datetime, timezone
+
+    login(client, user)
+    given = mocker.patch("ferryman.api.audit.in_utc", side_effect=lambda t: t.replace(tzinfo=timezone.utc))
+    client.get("/audit", params={"since": "2026-10-19T08:00:00", "until": "2026-10-20T08:00:00"})
+    assert [c.args[0] for c in given.call_args_list] == [datetime(2026, 10, 19, 8), datetime(2026, 10, 20, 8)]

@@ -1478,20 +1478,30 @@ def test_a_pipeline_deleted_during_the_pass_does_not_end_it_for_the_others(tmp_p
         real = svc._enqueue_if_due
         order = []
 
-        def deleting(pipeline):
+        def deleting(pipeline, named):
             if not order:
                 order.append(pipeline.id)
-                real(pipeline)
+                real(pipeline, named)
                 with sa.orm.Session(engine) as other:
                     gone = next(i for i in ids if i != pipeline.id and i != ids[-1])
                     other.execute(sa.delete(Pipeline).where(Pipeline.id == gone))
                     other.commit()
                 order.append(gone)
                 return
-            real(pipeline)
+            real(pipeline, named)
 
         with patch.object(svc, "_enqueue_if_due", side_effect=deleting):
             svc._enqueue_due_runs()
 
         queued = set(session.scalars(sa.select(PipelineRun.pipeline_id)))
     assert queued == set(ids) - {order[1]}
+
+
+def test_a_pass_reads_the_running_jobs_steps_once(session, tenant):
+    for name in ("a", "b", "c"):
+        _make_pipeline(session, tenant, ScheduleType.FIXED_INTERVAL, name)
+    svc = SchedulerService(session=session, stale_claim_threshold_seconds=600)
+    with patch("ferryman.jobs.named_by_running", return_value=set()) as read:
+        svc._enqueue_due_runs()
+    assert read.call_count == 1
+    assert len(session.scalars(sa.select(PipelineRun)).all()) == 3

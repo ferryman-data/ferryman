@@ -1,4 +1,5 @@
 import base64
+import http.client
 import json
 import os
 import re
@@ -271,11 +272,14 @@ def _entra_token(directory_id: str, form: dict) -> str:
             body = json.load(response)
     except urllib.error.HTTPError as exc:
         raise CloudError(f"Microsoft Entra refused the sign-in: {_entra_reason(exc)}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", exc)
         raise CloudError(f"Could not reach Microsoft Entra: {reason}") from exc
+    except ValueError as exc:
+        # A proxy's own page, say. Never repeated: what was sent back could be anything.
+        raise CloudError("Microsoft Entra did not answer with JSON") from exc
     token = body.get("access_token") if isinstance(body, dict) else None
-    if not token:
+    if not isinstance(token, str) or not token:
         raise CloudError("Microsoft Entra answered without a token")
     return token
 
@@ -353,13 +357,13 @@ def _managed_token(endpoint: str, version: str, headers: dict, scope: str, clien
             body = json.load(response)
     except urllib.error.HTTPError as exc:
         raise CloudError(f"This host's Azure identity was refused a token: {_entra_reason(exc)}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", exc)
         raise CloudError(
             f"This host has no Azure identity to sign in with (its token service did not answer: {reason})"
         ) from exc
     token = body.get("access_token") if isinstance(body, dict) else None
-    if not token:
+    if not isinstance(token, str) or not token:
         raise CloudError("This host's Azure identity service answered without a token")
     return token
 
@@ -391,11 +395,12 @@ def _entra_reason(exc: urllib.error.HTTPError) -> str:
     try:
         body = json.loads(exc.read(4096) or b"{}")
         description = body.get("error_description") or body.get("error")
-    except (ValueError, OSError, AttributeError):
+    except (ValueError, OSError, AttributeError, http.client.HTTPException):
         description = None
-    if not description:
+    # strip: splitlines() of white space alone has no first line to show.
+    if not isinstance(description, str) or not description.strip():
         return f"HTTP {exc.code}"
-    return _TRACE.split(description.splitlines()[0])[0].strip()
+    return _TRACE.split(description.strip().splitlines()[0])[0].strip()
 
 
 def _aws_client(service: str, settings: dict, key_id: str, secret: str, session_token=None):

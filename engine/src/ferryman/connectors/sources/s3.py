@@ -95,7 +95,7 @@ class S3Source(FolderSource):
     def connect(self, config: dict) -> None:
         region = parse_region(config)
         keys = self.cloud_keys or parse_keys(config)
-        endpoint = check_endpoint(host_of(region), 443)
+        endpoint = check_endpoint(host_of(region), 443, https=True)
         self._region = region
         self._container = config.get("bucket") or None
         self._concurrency = Settings().blob_read_concurrency

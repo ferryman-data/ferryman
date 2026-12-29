@@ -19,14 +19,19 @@ def authenticate(
     db: Session, throttle, client_host: str, payload: LoginRequest, password_emails: frozenset[str] | None = None
 ) -> User:
     key = (caller_network(client_host), payload.email)
-    retry_after = throttle.take(key)
+    attempt = object()
+    retry_after = throttle.take(key, attempt)
     if retry_after is not None:
         raise HTTPException(
             status_code=429,
             detail="Too many failed sign-in attempts. Try again later.",
             headers={"Retry-After": str(retry_after)},
         )
-    user = db.scalar(select(User).where(User.email == payload.email))
+    try:
+        user = db.scalar(select(User).where(User.email == payload.email))
+    except Exception:
+        throttle.give_back(key, attempt)
+        raise
     # Password sign-in kept for a few accounts only (password_sign_in_emails): anyone else is
     # answered as an unknown email is, at the same cost, so the answer names no kept account.
     if password_emails is not None and payload.email not in password_emails:

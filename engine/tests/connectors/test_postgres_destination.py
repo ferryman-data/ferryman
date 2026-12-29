@@ -1,3 +1,4 @@
+import dataclasses
 import traceback
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -3449,3 +3450,153 @@ def test_a_copy_that_loses_its_connection_is_told_without_the_value(pg_config, m
     exc, told = _told(lambda: _key_merge(pg_config, ["id"], [row], not_null={"id"}))
     assert isinstance(exc, psycopg2.OperationalError)
     assert "private-id" not in told
+
+
+def test_a_partitioned_table_keyed_by_a_column_named_held_is_counted(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE public.users (held int, name text, _extracted_at timestamptz NOT NULL DEFAULT now(), "
+        "PRIMARY KEY (held)) PARTITION BY RANGE (held)",
+        "CREATE TABLE public.users_all PARTITION OF public.users FOR VALUES FROM (0) TO (100)",
+    )
+    schema = SourceSchema(stream="users", columns={"held": "integer", "name": "text"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        for rows, counts in (([(1, "a")], (1, 0)), ([(1, "b"), (2, "c")], (1, 1))):
+            dest.prepare_staging_table(STAGING, "users", schema, ["held"])
+            records = [dataclasses.replace(_rec(0, ""), data={"held": k, "name": v}) for k, v in rows]
+            dest.write_staging(STAGING, records)
+            result = dest.merge_to_final(STAGING, "users", ["held"], WriteMode.MERGE, DeleteStrategy.IGNORE)
+            assert (result.records_inserted, result.records_updated) == counts
+    finally:
+        dest.close()
+
+
+def test_a_partitioned_table_is_merged_and_changed_and_its_rows_are_counted(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE public.users (id int, name text, _extracted_at timestamptz NOT NULL DEFAULT now(), "
+        "_deleted_at timestamptz, PRIMARY KEY (id)) PARTITION BY RANGE (id)",
+        "CREATE TABLE public.users_low PARTITION OF public.users FOR VALUES FROM (0) TO (10)",
+        "CREATE TABLE public.users_high PARTITION OF public.users FOR VALUES FROM (10) TO (100)",
+    )
+    for records, counts in (
+        ([_rec(1, "a"), _rec(11, "b")], (2, 0)),
+        ([_rec(1, "a2"), _rec(11, "b"), _rec(12, "c")], (1, 1)),
+    ):
+        dest = _prepared_dest(pg_config, records)
+        try:
+            result = dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        finally:
+            dest.close()
+        assert (result.records_inserted, result.records_updated) == counts
+    dest = _prepared_dest(
+        pg_config, [_rec(2, "d", operation=Operation.INSERT), _rec(12, "c2", operation=Operation.UPDATE)]
+    )
+    try:
+        result = dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert (result.records_inserted, result.records_updated) == (1, 1)
+    assert _rows(pg_config, "SELECT id, name FROM users ORDER BY id") == [(1, "a2"), (2, "d"), (11, "b"), (12, "c2")]
+
+
+def test_a_widened_column_a_view_reads_is_a_configuration_error(pg_config):
+    _prepared_dest(pg_config, []).close()
+    _exec(pg_config, "CREATE VIEW names AS SELECT id FROM users")
+    wider = SourceSchema(stream="users", columns={**SCHEMA.columns, "id": "bigint"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="a view uses the column"):
+            dest.prepare_staging_table(STAGING, "users", wider, PK)
+    finally:
+        dest.close()
+
+
+def test_a_widened_partition_key_is_a_configuration_error(pg_config):
+    _exec(
+        pg_config,
+        "CREATE TABLE public.users (id int, name text, _extracted_at timestamptz NOT NULL DEFAULT now(), "
+        "_deleted_at timestamptz, PRIMARY KEY (id)) PARTITION BY RANGE (id)",
+    )
+    wider = SourceSchema(stream="users", columns={**SCHEMA.columns, "id": "bigint"})
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        with pytest.raises(PipelineConfigError, match="the database refused to change the column"):
+            dest.prepare_staging_table(STAGING, "users", wider, PK)
+    finally:
+        dest.close()
+
+
+@pytest.mark.parametrize("always", ["ALWAYS", "BY DEFAULT"])
+def test_an_identity_key_takes_the_sources_values(pg_config, always):
+    _exec(
+        pg_config,
+        f"CREATE TABLE public.users (id int GENERATED {always} AS IDENTITY PRIMARY KEY, name text, "
+        "_extracted_at timestamptz NOT NULL DEFAULT now(), _deleted_at timestamptz)",
+    )
+    for records in ([_rec(7, "a")], [_rec(7, "a2"), _rec(9, "b")]):
+        dest = _prepared_dest(pg_config, records)
+        try:
+            dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        finally:
+            dest.close()
+    dest = _prepared_dest(pg_config, [_rec(11, "c", operation=Operation.INSERT)])
+    try:
+        dest.apply_changes(STAGING, "users", PK, DeleteStrategy.HARD_DELETE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT id, name FROM users ORDER BY id") == [(7, "a2"), (9, "b"), (11, "c")]
+
+
+@pytest.mark.parametrize("made", ["int GENERATED ALWAYS AS IDENTITY", "int GENERATED ALWAYS AS (id * 2) STORED"])
+def test_a_column_only_the_database_writes_is_refused_when_copied(pg_config, made):
+    _exec(
+        pg_config,
+        f"CREATE TABLE public.users (id int PRIMARY KEY, name text, n {made}, "
+        "_extracted_at timestamptz NOT NULL DEFAULT now(), _deleted_at timestamptz)",
+    )
+    dest = PostgresDestination()
+    dest.connect(pg_config)
+    try:
+        dest.prepare_staging_table(STAGING, "users", SCHEMA, PK)
+        copied = SourceSchema(stream="users", columns={**SCHEMA.columns, "n": "integer"})
+        with pytest.raises(PipelineConfigError, match="n is generated by the database"):
+            dest.prepare_staging_table(STAGING, "users", copied, PK)
+    finally:
+        dest.close()
+
+
+def test_a_database_in_another_encoding_takes_what_it_can_store(pg_config):
+    _exec(
+        pg_config,
+        "DROP DATABASE IF EXISTS latin",
+        "CREATE DATABASE latin ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0",
+    )
+    latin = {**pg_config, "dbname": "latin"}
+    dest = _prepared_dest(latin, [_rec(1, "café")])
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+        assert _rows(latin, "SELECT name FROM users") == [("café",)]
+        with pytest.raises(PipelineConfigError) as refused:
+            dest.write_staging(STAGING, iter([_rec(2, "λόγος")]))
+        assert "λ" not in str(refused.value)
+    finally:
+        dest.close()
+    _exec(pg_config, "DROP DATABASE latin WITH (FORCE)")
+
+
+def test_bytes_inside_a_json_value_are_stored_as_hex(pg_config):
+    schema = SourceSchema(stream="users", columns={"id": "integer", "doc": "jsonb"})
+    record = Record(
+        stream="users", data={"id": 1, "doc": {"parts": [b"\xde\xad", None]}}, extracted_at=datetime.now(timezone.utc)
+    )
+    dest = _prepared_dest(pg_config, [record], schema=schema)
+    try:
+        dest.merge_to_final(STAGING, "users", PK, WriteMode.MERGE, DeleteStrategy.IGNORE)
+    finally:
+        dest.close()
+    assert _rows(pg_config, "SELECT doc FROM users") == [({"parts": ["\\xdead", None]},)]

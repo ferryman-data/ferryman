@@ -336,3 +336,30 @@ def test_a_nul_in_an_email_is_refused_not_a_500(client, user):
     r = client.post("/auth/login", json={"email": "a\x00@b.com", "password": "x"})
     assert r.status_code == 422
     assert "NUL" in r.text
+
+
+def test_a_sign_in_the_database_did_not_answer_is_no_failed_attempt(client, user, mocker):
+    # A short outage locked out, for 15 minutes, everyone who tried to sign in during it.
+    from sqlalchemy.exc import OperationalError
+    from sqlalchemy.orm import Session
+
+    down = mocker.patch.object(Session, "scalar", side_effect=OperationalError("SELECT", {}, Exception("down")))
+    body = {"email": user.email, "password": user.password}
+    for _ in range(6):
+        with pytest.raises(OperationalError):
+            client.post("/auth/login", json=body)
+    mocker.stop(down)
+    assert client.post("/auth/login", json=body).status_code == 200
+
+
+def test_an_outage_gives_back_only_its_own_attempt(client, user, mocker):
+    from sqlalchemy.orm import Session
+
+    for _ in range(4):
+        client.post("/auth/login", json={"email": user.email, "password": "nope"})
+    down = mocker.patch.object(Session, "scalar", side_effect=ConnectionError("down"))
+    with pytest.raises(ConnectionError):
+        client.post("/auth/login", json={"email": user.email, "password": "nope"})
+    mocker.stop(down)
+    assert client.post("/auth/login", json={"email": user.email, "password": "nope"}).status_code == 401
+    assert client.post("/auth/login", json={"email": user.email, "password": "nope"}).status_code == 429

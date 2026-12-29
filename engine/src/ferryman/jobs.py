@@ -1,6 +1,6 @@
 import logging
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import cast
@@ -588,16 +588,24 @@ def runs_pipeline(session: Session, pipeline: Pipeline) -> tuple[str, bool] | No
     return None
 
 
-def still_runs(session: Session, pipeline: Pipeline, last_run: PipelineRun | None) -> bool:
-    # Whether a pipeline taken out of its job and given a schedule is still being run by a job run
-    # queued before that, which keeps its steps: the schedule waits, or its run would take the
-    # place of the attempt that job run owes. Asked only when its latest run was a step.
-    return (
-        pipeline.schedule_type != ScheduleType.MANUAL
-        and last_run is not None
-        and last_run.job_run_id is not None
-        and runs_pipeline(session, pipeline) is not None
-    )
+def named_by_running(session: Session) -> set[str]:
+    # The ids of the pipelines that any job run still going names among its steps.
+    running = session.scalars(sa.select(JobRun.steps).where(JobRun.status == JobRunStatus.RUNNING))
+    return {step["pipeline_id"] for steps in running for step in steps if step.get("pipeline_id")}
+
+
+def still_run(session: Session, pipelines: Iterable[Pipeline], named: Collection[str] | None = None) -> set[uuid.UUID]:
+    # The pipelines taken out of their job and given a schedule that a job run queued before that,
+    # which keeps its steps, still runs: the schedule waits, or its run would take the place of the
+    # attempt that job run owes. That may be the first, held while the pipeline was paused, so its
+    # latest run says nothing. One query for a list, and more only for those a job run names: a
+    # caller that asks for one pipeline after another reads `named` once (named_by_running).
+    scheduled = [p for p in pipelines if p.schedule_type != ScheduleType.MANUAL]
+    if not scheduled:
+        return set()
+    if named is None:
+        named = named_by_running(session)
+    return {p.id for p in scheduled if str(p.id) in named and runs_pipeline(session, p) is not None}
 
 
 def _ended(name: str, pipeline: Pipeline, last: PipelineRun):

@@ -19,10 +19,12 @@ on:
         required: true
         type: string
 
-# One at a time and never canceled: a canceled run could leave a release without its images.
+# One at a time and never canceled: a canceled run could leave a release without its images. Nor
+# while it waits: a group keeps one waiting run and cancels it for the next, unless told to queue.
 concurrency:
   group: release
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read

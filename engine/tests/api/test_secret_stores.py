@@ -496,6 +496,28 @@ def test_a_store_a_connection_reads_from_cannot_be_deleted(admin):
     assert admin.delete(f"/secret-stores/{store['id']}").status_code == 204
 
 
+def test_who_may_not_see_connections_is_not_told_their_names(admin, new_client, api_engine, tenant):
+    store = _made(admin)
+    made = _connection(admin, _named(store)).json()
+    permissions = ["secret_stores:view", "secret_stores:update", "secret_stores:delete"]
+    role = admin.post("/roles", json={"name": "vaults", "permissions": permissions}).json()["id"]
+    with Session(api_engine) as s:
+        new_user(s, tenant_id=tenant.id, email="vaults@b.com", password_hash=hash_password("pw"), role=role)
+        s.commit()
+    c = new_client()
+    assert c.post("/auth/login", json={"email": "vaults@b.com", "password": "pw"}).status_code == 200
+
+    answers = [
+        c.get("/secret-stores"),
+        c.get(f"/secret-stores/{store['id']}"),
+        c.patch(f"/secret-stores/{store['id']}", json={"name": "Vault"}),
+        c.delete(f"/secret-stores/{store['id']}"),
+    ]
+    assert [r.status_code for r in answers] == [200, 200, 200, 409]
+    assert not any(made["name"] in r.text for r in answers)
+    assert admin.get(f"/secret-stores/{store['id']}").json()["connections"] == [made["name"]]
+
+
 def test_a_check_reads_the_secret_and_connects_with_it(admin, monkeypatch):
     from ferryman.connectors.sources.postgres import PostgresSource
 

@@ -286,7 +286,7 @@ def _jwt(expires: datetime) -> str:
 
 def test_connect_checks_the_account_host_and_signs_in_with_the_key(cosmos):
     _source()
-    azure_cosmos.check_endpoint.assert_called_once_with(HOST, 443)
+    azure_cosmos.check_endpoint.assert_called_once_with(HOST, 443, https=True)
     assert cosmos.made == [(f"https://{HOST}:443/", KEY)]
 
 
@@ -1223,3 +1223,22 @@ def test_the_charge_counts_the_containers_read_and_the_clock_query(cosmos):
     _rows(source, state={"cursor_column": "_ts", "cursor_value": None})
 
     assert source.source_stats()["request_units"] == 3.79
+
+
+@pytest.mark.parametrize(
+    "sub_status, error", [(1002, ConnectionError), (1013, ConnectionError), (0, PipelineConfigError)]
+)
+def test_a_404_that_passes_is_retried(sub_status, error):
+    refusal = CosmosHttpResponseError(status_code=404, message="Not found")
+    refusal.sub_status = sub_status
+    with pytest.raises(error):
+        with azure_cosmos._requests("the container sales/orders"):
+            raise refusal
+
+
+def test_half_a_character_in_a_document_names_the_container(cosmos):
+    cosmos.containers["orders"].documents = [_document("1", 1, note=json.loads('"\\ud83d"'))]
+    for options in ({"json_columns": "payload"}, None):
+        with pytest.raises(PipelineConfigError, match="half of a character") as refused:
+            _rows(_source(options=options))
+        assert "sales/orders" in str(refused.value)

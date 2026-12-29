@@ -261,8 +261,12 @@ def _as_text(name: str, dtype: str) -> str | None:
     return None if form is None else f"{form.format(_qi(name))} AS {_qi(name)}"
 
 
-def _needs_select_list(columns) -> bool:
-    return any(dtype == "sql_variant" or dtype in _CLR_TYPES or dtype in _EXACT_TYPES for _, dtype in columns)
+# Leaves out a graph table's internal columns, which the catalog lists and no statement may name
+# (error 13908): the only hidden columns that aren't generated always.
+_COLUMN_IS = (
+    "ISNULL(COLUMNPROPERTY(OBJECT_ID(QUOTENAME(TABLE_SCHEMA) + '.' + QUOTENAME(TABLE_NAME)), COLUMN_NAME, '{}'), 0)"
+)
+_SELECTABLE = f"NOT ({_COLUMN_IS.format('IsHidden')} = 1 AND {_COLUMN_IS.format('GeneratedAlwaysType')} = 0)"
 
 
 def _select_list(columns, alias: str | None = None) -> str:
@@ -292,12 +296,12 @@ _CHANGE_RETENTION = "7 DAYS"
 
 
 def _build_extract_query(
-    schema: str, table: str, cursor_column, inclusive: bool, columns=None, select: str | None = None
+    schema: str, table: str, cursor_column, inclusive: bool, columns=None, select: str | None = None, mark: str = "?"
 ) -> str:
     select = select or (_select_list(columns) if columns else "*")
     query = f"SELECT {select} FROM {_qi(schema)}.{_qi(table)}"
     if cursor_column:
-        query += f" WHERE {_cursor_predicate(cursor_column, inclusive)}"
+        query += f" WHERE {_cursor_predicate(cursor_column, inclusive, mark)}"
     return query
 
 
@@ -305,11 +309,18 @@ def _cursor_operator(inclusive: bool) -> str:
     return ">=" if inclusive else ">"
 
 
-def _cursor_predicate(cursor_column: str, inclusive: bool) -> str:
+def _cursor_predicate(cursor_column: str, inclusive: bool, mark: str = "?") -> str:
     # NULL never compares past a watermark; re-reading such rows is harmless (writes
     # dedup on the PK) and is the only way they ever get synced.
     name = _qi(cursor_column)
-    return f"({name} {_cursor_operator(inclusive)} ? OR {name} IS NULL)"
+    return f"({name} {_cursor_operator(inclusive)} {mark} OR {name} IS NULL)"
+
+
+def _mark(dtype: str | None) -> str:
+    # A watermark as its cursor compares with it. A datetime keeps thirds of a hundredth of a
+    # second and the driver gives them as whole milliseconds: .0066667 arrives as .007, which is
+    # past the very row it was read from unless it is a datetime again.
+    return "CAST(? AS datetime)" if (dtype or "").lower() == "datetime" else "?"
 
 
 _PLAIN_KEY_TYPES = frozenset(
@@ -416,14 +427,15 @@ def _cursor_page_filter(order, inclusive: bool, watermark):
     # are always read (see _cursor_predicate); past them the pages run in (cursor, key)
     # order, and every cursor past a bookmark's is past the watermark too.
     name = _qi(order[0][0])
+    mark = _mark(order[0][1])
 
     def page_filter(last):
         if last is None:
-            return _cursor_predicate(order[0][0], inclusive), [watermark]
+            return _cursor_predicate(order[0][0], inclusive, mark), [watermark]
         if last[0] is None:
             after, params = _after(order[1:], last[1:])
             return (
-                f"(({name} IS NULL AND {after}) OR {name} {_cursor_operator(inclusive)} ?)",
+                f"(({name} IS NULL AND {after}) OR {name} {_cursor_operator(inclusive)} {mark})",
                 [*params, watermark],
             )
         return _after(order, last)
@@ -536,11 +548,13 @@ class AzureSqlSource(BaseSource):
         return self._schema, stream
 
     def list_namespaces(self) -> list[str]:
+        # 16384 to 16399: the schemas of the fixed database roles (db_owner), told by their ids,
+        # since a schema of anyone's own may be named db_ too.
         cur = self._cursor()
         cur.execute(
             "SELECT name FROM sys.schemas "
             "WHERE name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') "
-            "AND name NOT LIKE 'db[_]%' ORDER BY name"
+            "AND schema_id NOT BETWEEN 16384 AND 16399 ORDER BY name"
         )
         namespaces = [name for (name,) in cur.fetchall()]
         cur.close()
@@ -565,7 +579,7 @@ class AzureSqlSource(BaseSource):
             "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, "
             "NUMERIC_PRECISION, NUMERIC_SCALE, IS_NULLABLE, DATETIME_PRECISION "
             "FROM INFORMATION_SCHEMA.COLUMNS "
-            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            f"WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND {_SELECTABLE} ORDER BY ORDINAL_POSITION",
             schema_name,
             table,
         )
@@ -605,7 +619,7 @@ class AzureSqlSource(BaseSource):
             "SELECT COLUMN_NAME, DATA_TYPE, CHARACTER_MAXIMUM_LENGTH, NUMERIC_PRECISION, "
             "NUMERIC_SCALE, DATETIME_PRECISION, COLLATION_NAME "
             "FROM INFORMATION_SCHEMA.COLUMNS "
-            "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION",
+            f"WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND {_SELECTABLE} ORDER BY ORDINAL_POSITION",
             schema_name,
             table,
         )
@@ -712,7 +726,12 @@ class AzureSqlSource(BaseSource):
         )
         if order is None:
             query = _build_extract_query(
-                schema_name, table, cursor_column, bool(read and read.inclusive), select=select
+                schema_name,
+                table,
+                cursor_column,
+                bool(read and read.inclusive),
+                select=select,
+                mark=_mark(types.get(cursor_column or "")),
             )
             cur = self._cursor()
             try:
@@ -776,6 +795,7 @@ class AzureSqlSource(BaseSource):
             cursor_column,
             bool(state and state.inclusive),
             columns=select_columns,
+            mark=_mark(dict(columns).get(cursor_column or "")),
         )
         yield from self._extract_one_query(stream, query, params, _exact_columns(select_columns))
 
@@ -853,14 +873,15 @@ class AzureSqlSource(BaseSource):
         finally:
             cur.close()
 
-    def _select_columns(self, columns, also=()) -> list | None:
+    def _select_columns(self, columns, also=()) -> list:
         # What a read selects: only the columns the pipeline copies, when it names them, so a
         # wide nvarchar(max) it leaves out never crosses the wire to be dropped by the executor
-        # (#263); else every column, by name only when one needs an expression (None: "*").
+        # (#263); else every column. Always by name: "*" leaves out a HIDDEN column (a temporal
+        # table's period), which discover has, and which was then written as NULL.
         if self.copied_columns is not None:
             keep = {*self.copied_columns, *also}
             return [(name, dtype) for name, dtype in columns if name in keep]
-        return columns if _needs_select_list(columns) else None
+        return columns
 
     def _extract_one_query(self, stream, query, params, exact: list[str]) -> Iterator[Record]:
         cur = self._cursor()
@@ -896,12 +917,13 @@ class AzureSqlSource(BaseSource):
         return order or None
 
     def _has_index_ordered_by(self, schema_name: str, table: str, names: list[str]) -> bool:
-        # An index whose keys begin with `names`. A non-unique nonclustered index also
+        # An index whose keys begin with `names`, all ascending, or all descending, which is read
+        # backwards: one that mixes them has the rows in another order. A non-unique nonclustered index also
         # carries the clustered index's keys after its own, so on a table clustered on its
         # primary key an index on the cursor alone qualifies.
         cur = self._cursor()
         cur.execute(
-            "SELECT i.index_id, i.type, i.is_unique, c.name FROM sys.indexes i "
+            "SELECT i.index_id, i.type, i.is_unique, c.name, ic.is_descending_key FROM sys.indexes i "
             "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
             "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
             "WHERE i.object_id = OBJECT_ID(QUOTENAME(?) + '.' + QUOTENAME(?)) "
@@ -912,13 +934,13 @@ class AzureSqlSource(BaseSource):
             table,
         )
         indexes: dict = {}
-        for index_id, kind, unique, column in cur.fetchall():
-            indexes.setdefault(index_id, (kind, unique, []))[2].append(column)
+        for index_id, kind, unique, column, descending in cur.fetchall():
+            indexes.setdefault(index_id, (kind, unique, {}))[2][column] = bool(descending)
         cur.close()
-        clustered: list = next((cols for kind, _, cols in indexes.values() if kind == 1), [])
+        clustered: dict = next((cols for kind, _, cols in indexes.values() if kind == 1), {})
         for kind, unique, cols in indexes.values():
-            keys = cols if kind == 1 or unique else cols + [c for c in clustered if c not in cols]
-            if keys[: len(names)] == names:
+            keys = cols if kind == 1 or unique else {**cols, **{c: d for c, d in clustered.items() if c not in cols}}
+            if list(keys)[: len(names)] == names and len({keys[n] for n in names}) == 1:
                 return True
         return False
 
@@ -1024,7 +1046,7 @@ class AzureSqlSource(BaseSource):
             if isinstance(prior, int) and min_valid <= prior <= current:
                 # The copied columns, and the table's key, which the join and a delete need
                 # whether or not the pipeline copies all of it.
-                changed = self._select_columns(columns, also=key) or columns
+                changed = self._select_columns(columns, also=key)
                 cur.execute(_build_changes_query(schema_name, table, key, changed), prior)
                 width = len(key)
                 names = [column for column, _ in changed]

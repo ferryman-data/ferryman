@@ -10,7 +10,7 @@ from ferryman.cli.bodies import BodyError, Lookups, MissingVariable
 from ferryman.cli.client import Api, ApiError
 from ferryman.cli.files import Document, connection_schema_of
 from ferryman.connectors.registry import get_registry
-from ferryman.connectors.validation import target_options
+from ferryman.connectors.validation import effective_target, target_options
 from ferryman.secrets import secret_fields
 
 # What applying the files does to an object, and the order a summary counts them in.
@@ -167,11 +167,37 @@ def build(documents: list[Document], api: Api, environ: Mapping[str, str], *, ro
         if document.kind == "Pipeline" and not change.errors:
             does[id(change)].editable = _editable(by_name, document.spec["source"])
             _pipeline(document, found, change, lookups, api, ends)
+    unmanaged = [found for key, (found, _) in actual.items() if key not in matched and found.kind == "Pipeline"]
+    for document, _, change in pairs:
+        if document.kind == "Pipeline" and change.action == "create" and document.previously is None:
+            change.errors += _in_the_way(document, unmanaged, renamed, by_name)
     for key, (found_document, _) in actual.items():
         if key not in matched:
             changes.append(Change(found_document.kind, found_document.name, "unmanaged"))
             work.append(Work(None, actual[key], lookups))
     return Plan(changes, work)
+
+
+def _in_the_way(
+    document: Document, unmanaged: list[Document], renamed: dict[str, str], by_name: dict[str, Document]
+) -> list[str]:
+    # A table takes one pipeline, and --prune deletes only once everything else is done: a pipeline
+    # nobody's file has, writing the table of a new one, would stand in its way on every apply.
+    def writes(spec: dict) -> tuple | None:
+        name = renamed.get(spec["destination"], spec["destination"])
+        destination = _connector(by_name, name, "destination")
+        if destination is None:
+            return None
+        config = by_name[name].spec.get("config") or {}
+        return name, *effective_target(destination, config, spec.get("target_config"), spec["stream"])
+
+    wanted = writes(document.spec)
+    return [
+        f"{found.name}, which no file has, writes the same table. To put this pipeline in its place, write "
+        f"previously: {found.name} in its document and pass --replace"
+        for found in unmanaged
+        if wanted is not None and writes(found.spec) == wanted
+    ]
 
 
 @dataclass

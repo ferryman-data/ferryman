@@ -63,7 +63,15 @@ from ferryman.enums import (
     ReadStrategy,
 )
 from ferryman.errors import PipelineConfigError
-from ferryman.secrets import Keys, check_sign_in, resolve_stored, secret_fields
+from ferryman.secrets import (
+    Keys,
+    SecretResolver,
+    check_sign_in,
+    db_then_env_resolver,
+    resolve_connection,
+    resolve_stored,
+    secret_fields,
+)
 from ferryman.slots import unused_slots
 
 
@@ -601,7 +609,7 @@ def update_connection(
         for p, ends in moving
         if p in restarting
     ]
-    # Resolved now: the old password's secret is deleted with this commit.
+    # Read now: the old password's secret is deleted with this commit.
     old_slots = None if dry_run else _old_slots(db, fernet, row, slots_left, restarted)
     with _named(db, payload.name):
         row.name = payload.name
@@ -781,44 +789,75 @@ def _check_new_places(db: Session, row: Connection, connectors, moving) -> None:
             )
 
 
-def _old_slots(db: Session, fernet: Keys, row: Connection, slots_left, restarted):
+class _KeptSecrets:
+    # Secrets read before they were deleted, then whatever `rest` resolves.
+    def __init__(self, kept: dict[str, str], rest: SecretResolver) -> None:
+        self._kept = kept
+        self._rest = rest
+
+    def resolve(self, key: str, tenant_id: uuid.UUID) -> str:
+        return self._kept[key] if key in self._kept else self._rest.resolve(key, tenant_id)
+
+
+@dataclasses.dataclass
+class _OldServer:
+    source: BaseSource
+    config: dict
+    cloud_credential_id: uuid.UUID | None
+    tenant_id: uuid.UUID
+    secrets: _KeptSecrets
+    # The moved pipelines' slots, and the CDC ones', which a failure is reported for.
+    hexes: list[str]
+    cdc: list[str]
+
+
+def _old_slots(db: Session, fernet: Keys, row: Connection, slots_left, restarted) -> _OldServer | None:
     # The pipelines whose source moves to another database may keep a replication slot on the
-    # old one, holding its WAL, which no cleanup on the new one reaches: (connector, old resolved
-    # config, their slots, the CDC ones' slots, which a failure is reported for).
+    # old one, holding its WAL, which no cleanup on the new one reaches.
     hexes = [pid.hex for pid in slots_left]
     if not hexes:
         return None
     cdc = [uuid.UUID(p["id"]).hex for p in restarted if p["drops_slot"]]
-    src = _connector_for("source", row.connector)
-    try:
-        resolved = resolve_stored(
-            db, fernet, row.config, row.cloud_credential_id, connector=src, tenant_id=row.tenant_id
-        )
-    except Exception as exc:
-        return src, None, hexes, cdc, exc
-    return src, resolved, hexes, cdc, None
+    # Only what the commit deletes is read here, from our own database. A secret store and a cloud's
+    # sign-in answer over the network, for as long as they like, and this transaction holds the
+    # connection and its pipelines: those wait for _drop_old_slots.
+    resolver = db_then_env_resolver(db, fernet)
+    kept = {}
+    for ref in _secret_refs(row.config):
+        try:
+            kept[ref.hex] = resolver.resolve(ref.hex, row.tenant_id)
+        except PipelineConfigError:
+            pass  # met again there, and reported
+    return _OldServer(
+        source=_connector_for("source", row.connector),
+        config=dict(row.config),
+        cloud_credential_id=row.cloud_credential_id,
+        tenant_id=row.tenant_id,
+        secrets=_KeptSecrets(kept, resolver),
+        hexes=hexes,
+        cdc=cdc,
+    )
 
 
-def _drop_old_slots(db: Session, old) -> list[str]:
+def _drop_old_slots(db: Session, old: _OldServer | None) -> list[str]:
     # As a pipeline delete does, with the moved pipelines' slots, which nothing reads there now.
     # Best effort: the old server may be gone.
     if old is None:
         return []
-    src, resolved, hexes, cdc, failure = old
-    left = {}
-    if failure is None:
-        try:
-            src.connect(resolved)
-            left = src.drop_slots(unused_slots(db, also=hexes))
-        except Exception as exc:
-            failure = exc
-        finally:
-            close_quietly(src)
-    if failure is not None:
-        left = dict.fromkeys(cdc, str(failure))
+    src = old.source
+    try:
+        resolved = resolve_connection(
+            old.config, old.cloud_credential_id, old.secrets, db, connector=src, tenant_id=old.tenant_id
+        )
+        src.connect(resolved)
+        left = src.drop_slots(unused_slots(db, also=old.hexes))
+    except Exception as exc:
+        left = dict.fromkeys(old.cdc, str(exc))
+    finally:
+        close_quietly(src)
     # A pipeline no longer CDC may have no slot left to drop: only the CDC ones are reported.
     by_reason: dict[str, list[str]] = {}
-    for h in cdc:
+    for h in old.cdc:
         if h in left:
             by_reason.setdefault(left[h], []).append(f"dr_slot_{h}")
     return [

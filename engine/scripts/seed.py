@@ -5,11 +5,11 @@
 import os
 import uuid
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from ferryman.api.schemas import Email
+from ferryman.api.schemas import Email, NewPassword
 from ferryman.api.security import hash_password
 from ferryman.db.models.tenant import Tenant
 from ferryman.db.models.user import User
@@ -33,6 +33,11 @@ def ensure_user(session, tenant_id, email: str, password: str, role: UserRole) -
     email = TypeAdapter(Email).validate_python(email)
     if session.scalar(select(User).where(User.email == email)):
         return False
+    try:
+        TypeAdapter(NewPassword).validate_python(password)
+    except ValidationError:
+        # In these words alone: pydantic's own repeat the password.
+        raise SystemExit(f"seed: the password for {email} must have 8 to 1024 characters") from None
     session.add(
         User(
             id=uuid.uuid4(),

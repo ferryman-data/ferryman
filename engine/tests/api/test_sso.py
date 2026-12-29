@@ -517,3 +517,84 @@ def test_a_refusal_whose_body_is_cut_short_is_still_a_refusal_by_its_status():
 
     error = urllib.error.HTTPError("https://id.example.com/token", 400, "Bad Request", Message(), CutShort())
     assert sso._error_code(error) is None
+
+
+class _Answer(io.BytesIO):
+    # What the opener hands back, read whole or cut short.
+    def __init__(self, body=b"", cut=False):
+        super().__init__(body)
+        self.cut = cut
+
+    def read(self, *args):
+        if self.cut:
+            raise http.client.IncompleteRead(b"{")
+        return super().read(*args)
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (_Answer(cut=True), "could not be reached"),
+        (_Answer(b"<html>"), "did not answer with JSON"),
+        (_Answer(b"[" * 200_000), "did not answer with JSON"),
+        (http.client.BadStatusLine("nonsense"), "could not be reached"),
+        (http.client.InvalidURL("a space"), "could not be reached"),
+    ],
+    ids=["cut short", "not JSON", "nested too deep", "not HTTP", "no such path"],
+)
+def test_an_answer_that_is_no_answer_is_a_refusal(monkeypatch, answer, said):
+    # Each was a 500 at the callback, with nothing on the sign-in page.
+    class Opener:
+        def open(self, request, timeout):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    monkeypatch.setattr(sso, "check_endpoint", lambda host, port: "203.0.113.1")
+    monkeypatch.setattr(sso, "pinned_opener", lambda host, endpoint: Opener())
+    with pytest.raises(SsoRefused, match=said):
+        sso.fetch_json("https://id.example.com/token")
+
+
+def test_a_url_that_cannot_be_read_is_a_refusal():
+    with pytest.raises(SsoRefused, match="can't be read"):
+        sso.fetch_json("https://[id.example.com/token")
+
+
+@pytest.mark.parametrize("value", ["https://[half", 5, None, ["https://id.example.com"]])
+def test_a_discovery_document_with_an_endpoint_that_is_no_url_is_refused(sso_client, idp, value):
+    idp.metadata["token_endpoint"] = value
+    r = sso_client.get("/auth/sso/start", follow_redirects=False)
+    assert _refused(r) == "failed"
+
+
+@pytest.mark.parametrize("methods", [5, "client_secret_basic", {}, None])
+def test_a_list_of_sign_in_methods_that_is_no_list_reads_as_none(sso_client, idp, user, methods):
+    idp.metadata["token_endpoint_auth_methods_supported"] = methods
+    assert _finish(sso_client, idp).headers["location"] == f"{PUBLIC_URL}/"
+    assert _token_call(idp)[1]["Authorization"].startswith("Basic ")
+
+
+def test_a_key_whose_algorithm_is_no_name_is_a_refusal(sso_client, idp, user):
+    idp.jwks["keys"][0]["alg"] = ["RS256"]
+    assert _refused(_finish(sso_client, idp)) == "failed"
+
+
+@pytest.mark.parametrize("token", ["\ud800.a.b", "é.a.b", "", 5])
+def test_a_token_that_is_no_token_is_a_refusal(sso_client, idp, user, monkeypatch, token):
+    monkeypatch.setattr(idp, "token", lambda: token)
+    assert _refused(_finish(sso_client, idp)) == "failed"
+
+
+@pytest.mark.parametrize(
+    ("claims", "code"),
+    [
+        ({"nonce": "\ud800"}, "failed"),
+        ({"email": "a\ud800@b.com"}, "no_account"),
+        ({"email": "a\x00@b.com"}, "no_account"),
+        ({"email": "a" * 400 + "@b.com"}, "no_account"),
+    ],
+)
+def test_a_claim_the_database_cannot_be_asked_for_is_a_refusal(sso_client, idp, user, claims, code):
+    idp.claims.update(claims)
+    assert _refused(_finish(sso_client, idp)) == code

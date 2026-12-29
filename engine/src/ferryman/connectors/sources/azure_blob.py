@@ -100,7 +100,7 @@ class AzureBlobSource(FolderSource):
         # Checked here as well as in config_schema: /test connects a stored config without
         # re-validating it, and the name becomes the host every request goes to.
         account, sas = parse_account(config), parse_sas(config)
-        endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443)
+        endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443, https=True)
         self._account, self._sas = account, sas
         self._container = config.get("container") or None
         self._concurrency = Settings().blob_read_concurrency

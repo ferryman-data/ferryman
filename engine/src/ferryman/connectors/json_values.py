@@ -34,7 +34,19 @@ def _json_text(value) -> str:
         return json.dumps(value.isoformat())
     if isinstance(value, bytes):
         return json.dumps("\\x" + value.hex())
-    return json.dumps(str(value).replace("\x00", ""))
+    return json.dumps(_whole(str(value)).replace("\x00", ""))
+
+
+# JSON may write half of the pair that makes an emoji (\ud83d), which is no character: no database
+# stores it, and one refuses the whole load for it with no word of the row.
+HALF_CHARACTER = "text with half of a character (an unpaired surrogate)"
+
+
+def _whole(text: str) -> str:
+    # ValueError, an encoding's own, for text with half a character in it.
+    if not text.isascii():
+        text.encode()
+    return text
 
 
 def _base(pg_type: str) -> str:
@@ -87,6 +99,10 @@ def _kind(value) -> str:
     if isinstance(value, (float, Decimal)):
         return "a decimal number"
     if isinstance(value, str):
+        try:
+            _whole(value)
+        except ValueError:
+            return HALF_CHARACTER
         return "text"
     if isinstance(value, dict):
         return "an object"
@@ -146,7 +162,7 @@ def _fit(value, pg_type: str):
     base = _base(pg_type)
     if base == "text":
         if isinstance(value, str):
-            return value
+            return _whole(value)
         if isinstance(value, (datetime, date, time)):
             return value.isoformat()
         if isinstance(value, bytes):

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ferryman.connectors.endpoints import UnresolvedHost, check_endpoint
+from ferryman.connectors.endpoints import Endpoint, UnresolvedHost, check_endpoint
 from ferryman.errors import PipelineConfigError
 
 
@@ -28,7 +28,16 @@ def test_a_link_local_address_carried_inside_an_ipv6_one_is_refused(host):
 
 
 @pytest.mark.parametrize(
-    "host", ["fd00:ec2::254", "168.63.129.16", "100.100.100.200", "192.0.0.192", "64:ff9b::a83f:8110"]
+    "host",
+    [
+        "fd00:ec2::254",
+        "fd00:ec2::23",
+        "fd20:ce::254",
+        "168.63.129.16",
+        "100.100.100.200",
+        "192.0.0.192",
+        "64:ff9b::a83f:8110",
+    ],
 )
 def test_cloud_metadata_addresses_outside_the_link_local_range_are_refused(host):
     with pytest.raises(PipelineConfigError, match="cloud platform's own service address"):
@@ -188,6 +197,18 @@ def test_an_unresolvable_host_is_refused_and_can_be_retried():
     with pytest.raises(UnresolvedHost):
         check_endpoint("no-such-host.invalid", 5432)
     assert not issubclass(UnresolvedHost, PipelineConfigError)
+
+
+def test_a_name_only_the_egress_proxy_knows_is_left_to_it(monkeypatch):
+    monkeypatch.setenv("https_proxy", "http://proxy.internal:3128")
+    assert check_endpoint("no-such-host.invalid", 443, https=True) == Endpoint("", control_plane=False)
+    with pytest.raises(PipelineConfigError, match="link-local"):
+        check_endpoint("169.254.169.254", 443, https=True)
+    with pytest.raises(UnresolvedHost):
+        check_endpoint("no-such-host.invalid", 5432)
+    monkeypatch.setenv("no_proxy", "no-such-host.invalid")
+    with pytest.raises(UnresolvedHost):
+        check_endpoint("no-such-host.invalid", 443, https=True)
 
 
 def _resolving(monkeypatch, answers):

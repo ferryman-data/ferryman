@@ -131,7 +131,7 @@ def test_connect_checks_the_host_as_a_destination_and_signs_in_now(mocker):
     service = mocker.patch.object(azure_blob, "_BlobService")
     dest = AzureBlobDestination()
     dest.connect({"account": "acct", "container": "lake", "sas_token": "https://x/?sv=1&sig=abc"})
-    check.assert_called_once_with("acct.blob.core.windows.net", 443, destination=True)
+    check.assert_called_once_with("acct.blob.core.windows.net", 443, destination=True, https=True)
     service.assert_called_once_with("acct", "192.0.2.10", sas="sv=1&sig=abc", token=None, renew=None)
     service.return_value.probe.assert_called_once_with("lake")
 
@@ -1329,3 +1329,45 @@ def test_lossy_columns_names_a_numeric_rounded_to_its_decimal():
         {"column": "free", "kind": "NUMERIC_ROUNDED", "from": "numeric", "to": "decimal(38,18)", "key": False},
         {"column": "deep", "kind": "NUMERIC_ROUNDED", "from": "numeric(60,40)", "to": "decimal(38,38)", "key": False},
     ]
+
+
+def test_a_drop_that_fails_part_way_is_finished_by_the_next(lake, mocker):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    dest = _dest(lake)
+    delete, calls = dest._service.delete, []
+
+    def failing(container, name):
+        calls.append(name)
+        if len(calls) == 2:
+            raise ConnectionError("Could not reach Azure Storage")
+        delete(container, name)
+
+    dest._service.delete = failing
+    with pytest.raises(ConnectionError):
+        dest.drop_final_table("users")
+    dest._service.delete = delete
+    dest.drop_final_table("users")
+    assert not list(lake.container_client.list_blobs())
+
+
+def test_a_column_kept_aside_never_takes_a_new_source_columns_name(lake):
+    _load(lake, [_rec({"id": 1, "name": "Ada"})])
+    taken = _kept_name("name", set())
+    schema = SourceSchema(stream="users", columns={"id": "integer", "name": "integer", taken: "text"})
+    _, changes = _load(lake, [_rec({"id": 1, "name": 5, taken: "x"})], schema=schema, policy=REBUILD)
+    kept = next(c["kept_as"] for c in changes.changes if c["change"] == "kept_as")
+    assert kept != taken
+    assert _rows(lake, columns=("id", "name", taken, kept)) == [(1, 5, "x", "Ada")]
+
+
+def test_a_store_that_goes_away_during_a_write_is_retried():
+    from deltalake.exceptions import DeltaError
+
+    # What deltalake raised from a merge, with the server stopped under it.
+    gone = (
+        "Generic DeltaTable error: Parquet error: Failed to fetch metadata for file t/part-0.parquet: Object Store "
+        "error: Generic MicrosoftAzure error: Error performing GET http://127.0.0.1/x in 102ms - HTTP error"
+    )
+    with pytest.raises(ConnectionError, match="Could not reach the Delta table users on Azure Storage"):
+        with _writing("users", "Azure Storage"):
+            raise DeltaError(gone)

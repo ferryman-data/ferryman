@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
@@ -139,3 +140,14 @@ def test_json_text_keeps_decimals_exact_and_drops_nul():
 )
 def test_an_error_names_the_kind_of_value_never_the_value(value, kind):
     assert _kind(value) == kind
+
+
+HALF = json.loads('"ok \\ud83d"')
+
+
+@pytest.mark.parametrize("value, pg_type", [(HALF, "text"), ([HALF], "jsonb"), ({HALF: 1}, "jsonb")])
+def test_text_with_half_a_character_fits_no_column(value, pg_type):
+    with pytest.raises(ValueError):
+        _fit(value, pg_type)
+    assert "half of a character" in _kind(HALF)
+    assert _fit("ok \U0001f600", "text") == "ok \U0001f600"

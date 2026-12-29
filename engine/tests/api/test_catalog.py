@@ -251,7 +251,10 @@ def test_cdc_sources_publish_their_prerequisites(client, user):
     login(client, user)
     by = {(c["name"], c["role"]): c for c in client.get("/catalog/connectors").json()}
     notes = " ".join(by[("postgres", "source")]["cdc_prerequisites"])
-    for needle in ("wal_level", "wal2json", "REPLICATION", "output_plugin_libraries"):
+    for needle in ("wal_level", "wal2json", "REPLICATION", "rds_replication", "primary", "output_plugin_libraries"):
+        assert needle in notes
+    notes = " ".join(by[("mysql", "source")]["cdc_prerequisites"])
+    for needle in ("binlog_format", "REPLICATION SLAVE", "CASCADE", "innodb_native_foreign_keys"):
         assert needle in notes
     # SQL Server's are for CHANGE_TRACKING, its change read, each with the T-SQL that provides it.
     notes = " ".join(by[("azuresql", "source")]["cdc_prerequisites"])

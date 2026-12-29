@@ -1,3 +1,6 @@
+import json
+import re
+
 import psycopg2
 import pytest
 
@@ -920,3 +923,53 @@ def test_a_cancel_while_the_watermark_is_checked_stops_the_read(pg_config, mocke
         src._conn = real
         src.close()
     read.assert_not_called()
+
+
+def test_a_percent_sign_in_a_name_is_part_of_it(pg_config):
+    with psycopg2.connect(**pg_config) as conn, conn.cursor() as cur:
+        cur.execute('CREATE TABLE "t%s" (id int PRIMARY KEY, "a%b" int)')
+        cur.execute('INSERT INTO "t%s" VALUES (1, 1), (2, 2), (3, NULL)')
+    conn.close()
+    src = PostgresSource()
+    src.connect(pg_config)
+    try:
+        state = {"cursor_column": "a%b", "cursor_value": 2, "inclusive": True}
+        assert [r.data for r in src.extract("t%s", read_of(state))] == [{"id": 2, "a%b": 2}, {"id": 3, "a%b": None}]
+        capped = {**state, "key_columns": ["id"], "row_limit": 1, "resume": {"cursor": 1, "key": [1]}}
+        assert [r.data["id"] for r in src.extract("t%s", read_of(capped))] == [2]
+    finally:
+        src.close()
+
+
+def test_a_later_part_of_a_capped_read_starts_where_the_last_one_ended(pg_config):
+    conn = psycopg2.connect(**pg_config)
+    conn.autocommit = True
+    with conn.cursor() as cur:
+        cur.execute("CREATE TABLE far (id int PRIMARY KEY, c int)")
+        cur.execute("INSERT INTO far SELECT g, CASE WHEN g % 100 > 0 THEN g / 10 END FROM generate_series(1, 20000) g")
+        cur.execute("CREATE INDEX ON far (c, id)")
+        cur.execute("ANALYZE far")
+    conn.close()
+    src = PostgresSource()
+    src.connect(pg_config)
+    plans = []
+    yield_rows = src._yield_rows
+
+    def planned(stream, query, *args):
+        with src._conn.cursor() as cur:
+            cur.execute(psycopg2.sql.SQL("EXPLAIN (ANALYZE, FORMAT JSON) ") + query)
+            plans.append(json.dumps(cur.fetchone()[0]))
+        return yield_rows(stream, query, *args)
+
+    src._yield_rows = planned
+    try:
+        resume, read = None, []
+        for _ in range(5):
+            state = {"cursor_column": "c", "key_columns": ["id"], "row_limit": 5000, "resume": resume}
+            read += [r.data for r in src.extract("far", read_of(state))]
+            resume = src.resume_position()
+        assert [r["id"] for r in read] == [i for i in range(1, 20001) if i % 100] + list(range(100, 20001, 100))
+        assert resume is None
+        assert set(re.findall(r'"Rows Removed by Filter": (\d+)', "".join(plans))) <= {"0"}
+    finally:
+        src.close()

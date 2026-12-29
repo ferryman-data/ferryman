@@ -48,8 +48,9 @@ services:
       POSTGRES_DB: ferryman
     ports:
       - "127.0.0.1:55432:5432"
+    # Over TCP, which Postgres answers on only once a new volume is set up.
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -68,7 +69,7 @@ services:
       db:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -205,6 +206,10 @@ networks:
     ipam:
       config:
         - subnet: 10.211.88.0/24
+          # Every other container's address comes from here, never the web container's: enough
+          # workers would otherwise reach it first.
+          ip_range: 10.211.88.128/25
+          gateway: 10.211.88.1
 
 volumes:
   pgdata:

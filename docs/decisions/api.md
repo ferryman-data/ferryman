@@ -760,3 +760,24 @@ Issue #636. A connection's secret can be a reference to a secret in the organiza
 - **Sign-in limit:** an IPv6 caller is counted by its /64, the least a provider gives one customer. The API keys' `allowed_ips` and the audit log keep the whole address.
 - **A NUL in an email** is a 422. PostgreSQL refuses one in a string, which was a 500.
 - **Slack messages** escape `&`, `<` and `>`, the three characters Slack asks a sender to escape. A pipeline named `<!channel>` mentioned everyone.
+
+## Failures that answered with a 500, and a lock held through a vault's answer (2026-12-28)
+
+From the review of the whole code base (2026-12-24). Each was shown by a test or a probe that fails on the code before it, unless it says otherwise.
+
+- **An edit that moves a connection** read its old secrets from the vault, and signed in to the cloud, while it held the connection's row. A slow vault held up every pipeline on it. Only what the database holds is read under the lock (`_KeptSecrets`); the rest is resolved after the commit, where the old slots are dropped. A vault that can't be read then is a warning that names the slot, as a source that can't be reached already was.
+- **A role edited as it was given:** the check that nobody grants what they don't hold read the role without a lock. `role_for_grant` holds its row, shared, and an edit takes it for itself. It returns the role's own key, since a key in another case was stored as it was typed and matched no role.
+- **A secret store's page named connections** to someone without `connections:view`, in its list and in the refusal of a delete.
+- **Sign-in limit:** a database that failed during the lookup used up attempts, so an outage locked people out after it ended. The attempt is given back.
+- **Single sign-on:** a provider's answer in an unexpected shape (HTML, a list, a token that isn't text) was a 500. Each is a refusal with a reason in the log.
+- **A 500** has the security headers, which Starlette's own answer left out.
+- Audit filters compare in UTC: a time given with another zone's offset was compared by its digits on SQLite. PostgreSQL was right already.
+- Two cloud credentials made with one name in the same moment: the second is a 409.
+- **The seed** took a password shorter than the API takes. It asks for the same 8 characters, and doesn't check a user who exists.
+
+**The `ferryman` command.**
+
+- **`previously` and `--replace` for a table an unmanaged pipeline writes.** `--prune` deletes last, so the new pipeline was refused on every apply. Deleting first was rejected: `apply` would then delete before it knows that it can create.
+- **A delete whose answer is lost** (a proxy's timeout) is looked for before the replacement is made, for up to a minute. The client waits 330 seconds, longer than nginx's 300.
+- **Connections the files stop** are paused before the pipelines change, so nothing new starts on one.
+- **YAML 1.1 numbers:** an unquoted `14:30` was read as 870, and `010` as 8. Only plain digits are a number.

@@ -171,9 +171,9 @@ def test_only_the_emulators_account_is_sent_to_the_emulator(mocker):
     theirs = "someoneelses.blob.core.windows.net"
     with benchmark.server("delta") as stored:
         ours = f"{stored['account']}.blob.core.windows.net"
-        assert blob_destination.check_endpoint(theirs, 443, destination=True) == "checked for real"
-        checked.assert_called_once_with(theirs, 443, destination=True)
-        assert blob_destination.check_endpoint(ours, 443, destination=True).address == "192.0.2.10"
+        assert blob_destination.check_endpoint(theirs, 443, destination=True, https=True) == "checked for real"
+        checked.assert_called_once_with(theirs, 443, destination=True, https=True)
+        assert blob_destination.check_endpoint(ours, 443, destination=True, https=True).address == "192.0.2.10"
         assert (object_store.proxied(theirs), object_store.proxied(ours)) == (True, False)
         assert object_store.pinned_pool(theirs, "203.0.113.5") == "a real pool"
         assert object_store.pinned_pool(ours, "192.0.2.10").scheme == "http"

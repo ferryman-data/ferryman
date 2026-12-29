@@ -274,3 +274,22 @@ PostgreSQL sorts `NaN` above every number and has infinities, in `real`, `double
 `connectors.base.can_be_a_watermark` leaves them out. Their rows are still copied by the run that reads them, and a capped read passes them.
 
 Deleting a pipeline dropped its slot only while it was `CDC`. One switched to another strategy and deleted before its next run left the slot, which holds the source's log until its disk is full. The delete now asks every source that keeps slots, and warns of one left when the pipeline is on CDC or a kept run of its read by it.
+
+## MySQL changes the log doesn't show, and PostgreSQL slots that never caught up (2026-12-28)
+
+From the review of the whole code base (2026-12-24). Each was shown by a test or a probe that fails on the code before it, unless it says otherwise.
+
+**MySQL and MariaDB.**
+
+- **Foreign keys that cascade.** InnoDB deletes or changes the child rows itself, and the server logs only the parent's change: the child's pipeline kept rows that were gone, and succeeded. No event shows it, so the table is refused at pre-flight and on every run. MySQL 9.6 carries the cascade out where it is logged, unless `innodb_native_foreign_keys` is on, and is let through. Reading the parent's changes and working the cascade out was rejected: it is a second implementation of the server's.
+- **Statements that replace rows.** `RENAME TABLE new TO t`, a drop and create, and a partition dropped, emptied or exchanged log no row. The run reads the table whole, its place taken first. The names are taken from the statement's text, so a statement naming the table for another reason costs one read that wasn't needed, never a missed change.
+- **`lower_case_table_names`:** at 1 the log has names in lower case, and at 2 as they were made. The reader's own filter compares exactly and dropped every change.
+
+**PostgreSQL.**
+
+- **A large transaction was begun again by every run.** The drain's deadline counted from its start, and a transaction that took longer to send than that was never finished. Anything received puts it off, and a run that got no further than the last fails instead of succeeding.
+- **A slot the server gave up on** (`max_slot_wal_keep_size`, `wal_status = lost`) failed every run. It is dropped, made again, and the table is read whole.
+- **The replication connection** sits idle through a first snapshot, which a firewall or `idle_session_timeout` ended. It has keepalives, and the timeout is off for it.
+- **A non-superuser was refused on 16.15 and later:** the check read `output_plugin_libraries`, which only `pg_read_all_settings` may. It is asked of those alone.
+- **A read replica** is refused with words that say so, and membership of Amazon RDS's `rds_replication` is taken for the `REPLICATION` attribute, which nobody holds there. RDS itself was not tried.
+- **A capped read with NULL cursors** scanned the index from its start for `past the mark OR IS NULL`. The two are a `UNION ALL`.

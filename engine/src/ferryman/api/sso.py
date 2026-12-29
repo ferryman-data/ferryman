@@ -10,12 +10,14 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import SplitResult, quote, urlencode, urlsplit
 
 import jwt
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ferryman.api.schemas import SignInEmail
 from ferryman.config import Settings
 from ferryman.connectors.endpoints import UnresolvedHost, check_endpoint, pinned_opener
 from ferryman.db.models.user import User
@@ -35,6 +37,8 @@ _CACHE_SECONDS = 3600
 _ALGORITHMS = ("RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA")
 _RSA_ALGORITHMS = tuple(a for a in _ALGORITHMS if a[:2] in ("RS", "PS"))
 _CLOCK_LEEWAY_SECONDS = 60
+# As the stored one is: trimmed and lowercase.
+_EMAIL = TypeAdapter(SignInEmail)
 # The provider's own word for a refusal (RFC 6749 4.1.2.1 and 5.2, OpenID Connect Core 3.1.2.6),
 # which the log may repeat. Anything else it sends is left out: a description can quote the
 # request, and the callback's `error` is whatever the address says.
@@ -70,10 +74,17 @@ DENIED = "denied"
 FAILED = "failed"
 
 
+def _split(url: str) -> SplitResult:
+    try:
+        return urlsplit(url)
+    except ValueError as exc:
+        raise SsoRefused(FAILED, f"the identity provider gave a URL that can't be read: {exc}") from exc
+
+
 def fetch_json(url: str, *, form: dict[str, str] | None = None, headers: dict[str, str] | None = None) -> dict:
     # The provider is the operator's choice, not a user's, but it is reached as alert webhooks
     # are: HTTPS only, the host checked, the connection made to the address checked, no redirect.
-    parts = urlsplit(url)
+    parts = _split(url)
     if parts.scheme != "https" or not parts.hostname:
         raise SsoRefused(
             FAILED, f"the identity provider gave a URL that is not https: {parts.scheme}://{parts.hostname}"
@@ -100,13 +111,15 @@ def fetch_json(url: str, *, form: dict[str, str] | None = None, headers: dict[st
         raise SsoRefused(
             FAILED, f"{parts.hostname} answered HTTP {exc.code}" + (f" ({named})" if named else "")
         ) from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    # HTTPException: an answer cut short, or a path no request can carry.
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
         raise SsoRefused(FAILED, f"{parts.hostname} could not be reached: {getattr(exc, 'reason', exc)}") from exc
     if len(body) > _MAX_ANSWER_BYTES:
         raise SsoRefused(FAILED, f"{parts.hostname} answered with more than {_MAX_ANSWER_BYTES} bytes")
     try:
         answer = json.loads(body)
-    except ValueError as exc:
+    # RecursionError: lists within lists, thousands deep.
+    except (ValueError, RecursionError) as exc:
         raise SsoRefused(FAILED, f"{parts.hostname} did not answer with JSON") from exc
     if not isinstance(answer, dict):
         raise SsoRefused(FAILED, f"{parts.hostname} did not answer with a JSON object")
@@ -117,7 +130,7 @@ def _error_code(exc: urllib.error.HTTPError) -> str | None:
     # HTTPException: a body cut short (IncompleteRead) is neither a ValueError nor an OSError.
     try:
         answer = json.loads(exc.read(_MAX_ANSWER_BYTES))
-    except (ValueError, OSError, http.client.HTTPException):
+    except (ValueError, RecursionError, OSError, http.client.HTTPException):
         return None
     code = answer.get("error") if isinstance(answer, dict) else None
     return code if isinstance(code, str) and code in _ERROR_CODES else None
@@ -149,7 +162,7 @@ class Provider:
             raise SsoRefused(FAILED, "the identity provider's discovery document names another issuer")
         for name in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
             value = found.get(name)
-            if not isinstance(value, str) or urlsplit(value).scheme != "https":
+            if not isinstance(value, str) or _split(value).scheme != "https":
                 raise SsoRefused(FAILED, f"the identity provider's discovery document has no https {name}")
         with self._lock:
             self._metadata = (time.monotonic(), found)
@@ -161,7 +174,8 @@ class Provider:
                 return self._keys[1]
         try:
             found = jwt.PyJWKSet.from_dict(fetch_json(self.metadata()["jwks_uri"]))
-        except jwt.PyJWTError as exc:
+        # TypeError: PyJWT looks a key's algorithm up as it came, whatever it is.
+        except (jwt.PyJWTError, TypeError) as exc:
             raise SsoRefused(FAILED, f"the identity provider's signing keys can't be read: {exc}") from exc
         with self._lock:
             self._keys = (time.monotonic(), found)
@@ -240,8 +254,8 @@ def _exchange(provider: Provider, code: str, verifier: str) -> str:
     }
     headers = {}
     # client_secret_basic is the default when the provider lists none (Discovery 3).
-    supported = metadata.get("token_endpoint_auth_methods_supported") or ["client_secret_basic"]
-    if "client_secret_basic" in supported:
+    supported = metadata.get("token_endpoint_auth_methods_supported")
+    if not isinstance(supported, list) or not supported or "client_secret_basic" in supported:
         # RFC 6749 2.3.1: each part form-encoded before the pair is base64'd.
         pair = f"{quote(provider.client_id, safe='')}:{quote(provider.client_secret, safe='')}"
         headers["Authorization"] = "Basic " + base64.b64encode(pair.encode()).decode()
@@ -250,7 +264,7 @@ def _exchange(provider: Provider, code: str, verifier: str) -> str:
         form["client_secret"] = provider.client_secret
     answer = fetch_json(metadata["token_endpoint"], form=form, headers=headers)
     token = answer.get("id_token")
-    if not isinstance(token, str):
+    if not isinstance(token, str) or not token.isascii():
         raise SsoRefused(FAILED, "the identity provider's token answer has no id_token")
     return token
 
@@ -307,7 +321,8 @@ def _claims(provider: Provider, token: str, nonce: str) -> dict:
 
 def _same(ours: str, theirs: str) -> bool:
     # As bytes: compare_digest raises on a str that isn't ASCII, and `theirs` is the request's.
-    return secrets.compare_digest(ours.encode(), theirs.encode())
+    # surrogatepass: JSON can hold half a character, which UTF-8 has no bytes for.
+    return secrets.compare_digest(ours.encode(errors="surrogatepass"), theirs.encode(errors="surrogatepass"))
 
 
 class CallbackQueryFilter(logging.Filter):
@@ -349,8 +364,12 @@ def finish(
     verified = claims.get("email_verified")
     if verified is False or (isinstance(verified, str) and verified.strip().lower() == "false"):
         raise SsoRefused(UNVERIFIED, "the identity provider has not verified this email")
-    # Stored emails are trimmed and lowercase (schemas.Email).
-    user = db.scalar(select(User).where(User.email == email.strip().lower()))
+    try:
+        email = _EMAIL.validate_python(email)
+    except ValidationError:
+        # The database can't be asked for half a character or a zero character, and no user has one.
+        raise SsoRefused(NO_ACCOUNT, "the identity provider gave an email that is not one") from None
+    user = db.scalar(select(User).where(User.email == email))
     if user is None:
         raise SsoRefused(NO_ACCOUNT, "no user has the email the identity provider gave")
     return user, local_path(pending.get("next"))

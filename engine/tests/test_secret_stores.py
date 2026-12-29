@@ -38,7 +38,9 @@ def vault(monkeypatch):
     def answering(answer):
         opener = _Opener(answer)
         opener.checked = []
-        monkeypatch.setattr(secret_stores, "check_endpoint", lambda host, port: opener.checked.append((host, port)))
+        monkeypatch.setattr(
+            secret_stores, "check_endpoint", lambda host, port, https=False: opener.checked.append((host, port))
+        )
         monkeypatch.setattr(secret_stores, "pinned_opener", lambda host, endpoint: opener)
         return opener
 

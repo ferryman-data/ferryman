@@ -64,7 +64,8 @@ jobs:
 
   # Every workflow and the scripts beside them, on every run: a change to release.yml, docs.yml or
   # the pre-push hook touches no job's paths, and a mistake in one otherwise shows first in a
-  # release. actionlint runs shellcheck over each `run:` block too.
+  # release. actionlint runs shellcheck over each `run:` block too. It doesn't know the `queue`
+  # of a concurrency group yet (GitHub, May 2026).
   workflows:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -76,6 +77,7 @@ jobs:
       - run: >-
           uvx --from actionlint-py==1.7.12.25 actionlint
           -shellcheck "$(uvx --from shellcheck-py==0.11.0.1 which shellcheck)"
+          -ignore 'unexpected key "queue" for "concurrency" section'
       - run: uvx --from shellcheck-py==0.11.0.1 shellcheck --severity=warning web/check-image.sh engine/check-files-command.sh deploy/helm/check-chart.sh .githooks/pre-push
       # Every action is named by a full commit, with its version in a comment for Dependabot to
       # keep: a tag can be moved to other code, and the release job holds a write token.
@@ -171,7 +173,7 @@ jobs:
           tests/connectors/test_azure_sql_destination.py tests/connectors/test_sqlserver.py
           tests/connectors/test_batch_path_sqlserver.py tests/connectors/test_batch_path_from_sqlserver.py
           tests/connectors/test_batch_path_from_parquet.py tests/connectors/test_batch_path_from_mysql.py
-          tests/connectors/test_batch_path_delta.py -q -rs
+          tests/connectors/test_batch_path_delta.py tests/connectors/test_access_checks_sqlserver.py -q -rs
       # The source and destination contracts' SQL Server cases (#434), which the engine job skips for
       # want of the ODBC driver; a step of its own, since -k would filter the files above too.
       - run: >-

@@ -16,6 +16,7 @@ from ferryman.db.models.job import Job, JobRun
 from ferryman.db.models.pipeline import Pipeline
 from ferryman.db.models.role import Role
 from ferryman.db.models.team import Team
+from ferryman.utc import in_utc
 
 log = logging.getLogger(__name__)
 
@@ -154,9 +155,9 @@ def list_events(
     if target:
         filters.append(AuditEvent.target_name.icontains(target, autoescape=True))
     if since is not None:
-        filters.append(AuditEvent.created_at >= since)
+        filters.append(AuditEvent.created_at >= in_utc(since))
     if until is not None:
-        filters.append(AuditEvent.created_at < until)
+        filters.append(AuditEvent.created_at < in_utc(until))
     total = db.scalar(select(func.count()).select_from(AuditEvent).where(*filters))
     stmt = (
         select(AuditEvent)

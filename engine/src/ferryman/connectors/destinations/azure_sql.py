@@ -8,7 +8,7 @@ import threading
 import time as time_module
 import uuid
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
@@ -990,6 +990,8 @@ class AzureSqlDestination(WarehouseDestination):
         self._schema = "dbo"
         # The staging app locks this session holds, released on close.
         self._locks: set[str] = set()
+        # The final table's own name of a column the source spells in another case (_columns).
+        self._spelled: dict[str, str] = {}
         # Per staging table, its business columns and how many rows this run has staged in it.
         self._stages: defaultdict[str, _Stage] = defaultdict(_Stage)
 
@@ -1065,12 +1067,13 @@ class AzureSqlDestination(WarehouseDestination):
         return count
 
     def list_namespaces(self) -> list[str]:
+        # 16384 to 16399: the schemas of the fixed database roles, as the source leaves them out.
         return [
             name
             for (name,) in self._rows(
                 "SELECT name FROM sys.schemas "
                 "WHERE name NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') "
-                "AND name NOT LIKE 'db[_]%' ORDER BY name"
+                "AND schema_id NOT BETWEEN 16384 AND 16399 ORDER BY name"
             )
         ]
 
@@ -1147,28 +1150,48 @@ class AzureSqlDestination(WarehouseDestination):
     def _unlock(self, resource: str) -> None:
         self._run("EXEC sp_releaseapplock @Resource = ?, @LockOwner = 'Session'", resource)
 
-    def _columns(self, schema: str, table: str) -> dict[str, dict]:
+    def _columns(self, schema: str, table: str, spelled: Iterable[str] = ()) -> dict[str, dict]:
+        # Under `spelled`, the source's names: a column the table has in another case (Name for
+        # name) is that column where the database ignores case, and goes by the source's spelling,
+        # here and wherever else the catalog's names of this table are read (_spelled).
         rows = self._rows(
             # The system type, so an alias type compares as what it is made from; the CLR types
             # (geography, geometry, hierarchyid) share one system_type_id that TYPE_NAME can't
             # name, and with a NULL type for one every run failed on it (#258).
             "SELECT c.name, COALESCE(TYPE_NAME(c.system_type_id), TYPE_NAME(c.user_type_id)), "
-            "c.max_length, c.precision, c.scale, c.is_nullable, c.collation_name FROM sys.columns c "
+            "c.max_length, c.precision, c.scale, c.is_nullable, c.collation_name, c.is_identity, "
+            "CASE WHEN 'a' = 'A' COLLATE DATABASE_DEFAULT THEN 1 ELSE 0 END FROM sys.columns c "
             "WHERE c.object_id = OBJECT_ID(?) ORDER BY c.column_id",
             self._ident(schema, table),
         )
+        by_case = {name.lower(): name for name in spelled} if rows and rows[0][8] else {}
+        names = {row[0]: by_case.get(row[0].lower(), row[0]) for row in rows}
+        if spelled:
+            self._spelled = names
         return {
-            name: {
+            names[name]: {
                 "type": _format_type(type_name, max_length, precision, scale),
                 "nullable": bool(nullable),
                 "collation": collation,
+                "identity": bool(identity),
             }
-            for name, type_name, max_length, precision, scale, nullable, collation in rows
+            for name, type_name, max_length, precision, scale, nullable, collation, identity, _ in rows
         }
+
+    @contextmanager
+    def _giving_identities(self, final: str, final_cols: dict, data_cols) -> Iterator[None]:
+        # Around an insert into a table that numbers one of the copied columns by itself
+        # (IDENTITY): the source's values are the rows', and SQL Server takes them only so.
+        if not any(final_cols[c]["identity"] for c in data_cols):
+            yield
+            return
+        self._run(f"SET IDENTITY_INSERT {final} ON")
+        yield
+        self._run(f"SET IDENTITY_INSERT {final} OFF")
 
     def _marks(self, schema: str, table: str) -> dict[str, str]:
         return {
-            name: value
+            self._spelled.get(name, name): value
             for name, value in self._rows(
                 "SELECT c.name, CAST(ep.value AS nvarchar(4000)) FROM sys.extended_properties ep "
                 "JOIN sys.columns c ON c.object_id = ep.major_id AND c.column_id = ep.minor_id "
@@ -1230,6 +1253,7 @@ class AzureSqlDestination(WarehouseDestination):
                     f"source has a column named {curated}, which collides with a curated "
                     f"column Ferryman writes to the final table"
                 )
+        self._refuse_names_taken_for_one(current_schema.columns)
         schema, table = self._locate(stream)
         pk = primary_key_columns
         try:
@@ -1243,7 +1267,7 @@ class AzureSqlDestination(WarehouseDestination):
                 self._locks.add(resource)
             self._run(f"DROP TABLE IF EXISTS {self._staging(staging_table)}")
 
-            existing = self._columns(schema, table)
+            existing = self._columns(schema, table, current_schema.columns)
             if not existing:
                 defs = []
                 for name, src_type in current_schema.columns.items():
@@ -1265,8 +1289,9 @@ class AzureSqlDestination(WarehouseDestination):
                 self._run(f"CREATE TABLE {self._ident(schema, table)} ({', '.join(defs)})")
                 changes = SchemaChanges()
             else:
+                self._refuse_an_identity(f"{schema}.{table}", existing, current_schema.columns, pk)
                 changes = self._reconcile(schema, table, current_schema, existing, pk, type_change)
-            final_cols = self._columns(schema, table)
+            final_cols = self._columns(schema, table, current_schema.columns)
             # A business column is its final column's type in staging where a bulk copy carries that
             # type exactly, and text the merge converts where it doesn't (_is_typed): made after
             # the final table, whose columns say which.
@@ -1328,7 +1353,7 @@ class AzureSqlDestination(WarehouseDestination):
         if keyed:
             changes += keyed
             added |= {c["column"] for c in keyed if c["change"] == SchemaChangeKind.ADDED.value}
-            existing = self._columns(schema, table)
+            existing = self._columns(schema, table, source_schema.columns)
 
         for name, src_type in source_schema.columns.items():
             target = _target_type(src_type, key=name in pk)
@@ -1383,7 +1408,7 @@ class AzureSqlDestination(WarehouseDestination):
 
         # NOT NULL follows the source on columns in both, as on Postgres; ALTER COLUMN restates the
         # type and collation, which it would otherwise reset.
-        now = self._columns(schema, table)
+        now = self._columns(schema, table, source_schema.columns)
         for name in source_schema.columns:
             if name in pk or name not in existing or name in added:
                 continue
@@ -1411,10 +1436,13 @@ class AzureSqlDestination(WarehouseDestination):
                     "let it hold NULL, as at the source",
                 )
                 changes.append({"column": name, "change": SchemaChangeKind.NOT_NULL_DROPPED.value})
-        # A column the source no longer sends must accept NULL, or every insert fails on it.
+        # A column the source no longer sends must accept NULL, or every insert fails on it; one the
+        # table numbers by itself gets its value there, and can't.
         for name, info in now.items():
             # Ferryman's own two keep theirs; a lineage name may be a source column's (review of #453).
             if name in source_schema.columns or name in pk or name in ALWAYS_CURATED or info["nullable"]:
+                continue
+            if info["identity"]:
                 continue
             self._alter(
                 schema,
@@ -1426,7 +1454,7 @@ class AzureSqlDestination(WarehouseDestination):
 
         marks = self._marks(schema, table)
         refill = [c for c in source_schema.columns if (marks.get(c) or "").startswith(REFILLING)]
-        columns_now = self._columns(schema, table)
+        columns_now = self._columns(schema, table, source_schema.columns)
         not_in_source = [
             c
             for c in columns_now
@@ -1450,6 +1478,28 @@ class AzureSqlDestination(WarehouseDestination):
                 f"Couldn't change {schema}.{table}.{name} to {what}: an index, a constraint or a "
                 f"schema-bound view uses the column. Change or drop it, then run the pipeline again."
             ) from None
+
+    def _refuse_names_taken_for_one(self, columns: Iterable[str]) -> None:
+        by_case: dict[str, list[str]] = {}
+        for name in columns:
+            by_case.setdefault(name.lower(), []).append(name)
+        twice = [names for names in by_case.values() if len(names) > 1]
+        if twice and self._rows("SELECT 1 WHERE 'a' = 'A' COLLATE DATABASE_DEFAULT"):
+            raise PipelineConfigError(
+                f"The source has columns whose names differ only in case ({', '.join(twice[0])}), and the "
+                f"destination database's collation takes them for one name. Copy only one of them, or write to a "
+                f"database whose collation tells case apart"
+            )
+
+    @staticmethod
+    def _refuse_an_identity(place: str, final_cols: dict, copied: Iterable[str], pk: list[str]) -> None:
+        for name in copied:
+            if name in final_cols and final_cols[name]["identity"] and name not in pk:
+                raise PipelineConfigError(
+                    f"{place}.{name} is an identity column, which SQL Server never lets an update change, and it "
+                    f"isn't part of the pipeline's key. Leave the column out of the pipeline, or make the table "
+                    f"again without IDENTITY on it"
+                )
 
     @staticmethod
     def _pyodbc():
@@ -1546,7 +1596,7 @@ class AzureSqlDestination(WarehouseDestination):
         # As on Postgres: Ferryman's unique index from an earlier key keeps enforcing it, so one
         # on other columns than the key goes, and _take_key makes it again on the key unless
         # something else holds it. So does one under this name that can't hold the key (not
-        # unique, or filtered), or making the key's index would fail on its name every run.
+        # unique, filtered, or disabled), or making the key's index would fail on its name every run.
         # Index names are per table in SQL Server: one here under this name is Ferryman's. A
         # foreign key on it is checked first, as for the primary key.
         if not pk:
@@ -1554,15 +1604,15 @@ class AzureSqlDestination(WarehouseDestination):
         final = self._ident(schema, table)
         index = _unique_index_name(table)
         rows = self._rows(
-            "SELECT i.index_id, c.name, i.is_unique, i.has_filter FROM sys.indexes i "
+            "SELECT i.index_id, c.name, i.is_unique, i.has_filter, i.is_disabled FROM sys.indexes i "
             "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
             "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
             "WHERE i.object_id = OBJECT_ID(?) AND i.name = ? AND ic.is_included_column = 0",
             final,
             index,
         )
-        cols = [r[1] for r in rows]
-        if not rows or (sorted(cols) == sorted(pk) and rows[0][2] and not rows[0][3]):
+        cols = [self._spelled.get(r[1], r[1]) for r in rows]
+        if not rows or (sorted(cols) == sorted(pk) and rows[0][2] and not rows[0][3] and not rows[0][4]):
             return
         if self._rows(
             "SELECT TOP 1 1 FROM sys.foreign_keys WHERE referenced_object_id = OBJECT_ID(?) AND key_index_id = ?",
@@ -1595,7 +1645,7 @@ class AzureSqlDestination(WarehouseDestination):
         if not rows:
             return None
         name = rows[0][0]
-        old_cols = [r[1] for r in rows]
+        old_cols = [self._spelled.get(r[1], r[1]) for r in rows]
         loosened = [
             c for c in old_cols if c not in pk and (c not in source_schema.columns or c not in source_schema.not_null)
         ]
@@ -1626,12 +1676,12 @@ class AzureSqlDestination(WarehouseDestination):
             "JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id "
             "JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id "
             "WHERE i.object_id = OBJECT_ID(?) AND i.is_unique = 1 AND ic.is_included_column = 0 "
-            "AND i.has_filter = 0",
+            "AND i.has_filter = 0 AND i.is_disabled = 0",
             self._ident(schema, table),
         )
         by_index: dict = {}
         for index_id, name in rows:
-            by_index.setdefault(index_id, set()).add(name)
+            by_index.setdefault(index_id, set()).add(self._spelled.get(name, name))
         return set(pk) in by_index.values()
 
     def _rebuild(self, schema, table, name, existing, target, pk, type_change, incoming) -> dict:
@@ -1878,7 +1928,7 @@ class AzureSqlDestination(WarehouseDestination):
                     if value is not None:
                         value = convert(value)
                         if units is None:
-                            held += len(value) if type(value) in (str, bytes) else 8
+                            held += len(value) if isinstance(value, (str, bytes)) else 8
                         else:
                             size = len(value)
                             held += size
@@ -1929,8 +1979,8 @@ class AzureSqlDestination(WarehouseDestination):
     def _as_staged(self, schema: str, table: str, staging_table: str) -> tuple[dict, list[str]]:
         # The final table's columns, each marked `typed` when staging holds it as that very type
         # and collation (the merge then reads it as it is), and staging's business columns.
-        final_cols = self._columns(schema, table)
         staged = {c: info for c, info in self._columns(self._schema, staging_table).items() if not c.startswith("_dr_")}
+        final_cols = self._columns(schema, table, staged)
         for c, info in staged.items():
             final = final_cols[c]
             final["typed"] = info["type"] == final["type"] and info["collation"] == final["collation"]
@@ -1967,6 +2017,7 @@ class AzureSqlDestination(WarehouseDestination):
         values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
         self._run("DROP TABLE IF EXISTS #dr_latest")
         with self._converting(staging, final_cols, data_cols):
+            self._refuse_keys_taken_for_one(staging, final_cols, pk, where)
             self._run(
                 f"SELECT {values}, s._dr_extracted_at AS _dr_ts, "
                 f"s._dr_operation{extra} INTO #dr_latest FROM (SELECT *, ROW_NUMBER() OVER "
@@ -1994,6 +2045,7 @@ class AzureSqlDestination(WarehouseDestination):
             self._conn.rollback()
             if "(1505)" not in str(exc.args[-1]):
                 raise
+            self._refuse_keys_taken_for_one(staging, final_cols, pk)
             self._run(
                 f"DELETE s FROM (SELECT ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY _dr_seq DESC) AS _dr_rn "
                 f"FROM {staging}) s WHERE s._dr_rn > 1"
@@ -2002,6 +2054,73 @@ class AzureSqlDestination(WarehouseDestination):
         self._conn.commit()
         values = ", ".join(f"{self._convert(f's.{_qi(c)}', final_cols[c])} AS {_qi(c)}" for c in data_cols)
         return f"(SELECT {values}, s._dr_extracted_at AS _dr_ts FROM {staging} s)"
+
+    def _refuse_keys_taken_for_one(self, staging: str, final_cols: dict, pk, where: str = "1 = 1") -> None:
+        # Two keys the source tells apart that the table takes for one: under a collation that
+        # ignores case ('a' and 'A'), which an existing table's key column may have. One row would
+        # silently take the other's place. Not keys apart only by spaces at their end, which SQL
+        # Server ignores under any collation: the guide says those are one. Only keys whose newest
+        # change leaves a row: a key changed to the other spelling arrives as a delete of the one
+        # and an insert of the other, in that order. After the insert, the delete is of another
+        # row, and would take the inserted one with it.
+        text = [c for c in pk if _base(final_cols[c]["type"]) in _TEXT]
+        if not text:
+            return
+        keys = {c: self._convert(_qi(c), final_cols[c]) for c in pk}
+        whole = ", ".join([*keys.values(), *(f"CONVERT(varbinary(900), RTRIM({keys[c]}))" for c in text)])
+        named = ", ".join(f"{expr} AS {_qi(c)}" for c, expr in keys.items())
+        if self._rows(
+            f"SELECT TOP 1 1 FROM (SELECT {named}, _dr_seq, "
+            f"CASE WHEN _dr_operation = 'DELETE' THEN NULL ELSE _dr_seq END AS _dr_live, "
+            f"ROW_NUMBER() OVER (PARTITION BY {whole} ORDER BY _dr_seq DESC) AS _dr_rn FROM {staging} WHERE {where}) k "
+            f"WHERE _dr_rn = 1 GROUP BY {', '.join(_qi(c) for c in pk)} "
+            f"HAVING COUNT(_dr_live) > 1 OR MAX(_dr_live) < MAX(_dr_seq)"
+        ):
+            raise PipelineConfigError(
+                f"The source has two rows whose keys ({', '.join(pk)}) differ only in case or accents, "
+                f"and the destination table's collation takes them for one key, so one of the rows would be lost. Give the table's key a collation that tells them apart ({_KEY_COLLATION} tells case apart), "
+                f"or correct the rows at the source"
+            )
+
+    @staticmethod
+    def _respelled(final_cols: dict, pk) -> list[str]:
+        # The text key columns whose collation may take two spellings for one key: never our own
+        # tables', which compare bytes.
+        return [
+            c
+            for c in pk
+            if _base(final_cols[c]["type"]) in _TEXT and "_BIN" not in (final_cols[c]["collation"] or "").upper()
+        ]
+
+    def _refuse_a_key_of_another_row(self, final, final_cols, pk, latest, seek, staging="", live="") -> None:
+        # The same for a key staged alone, whose other spelling an earlier run wrote. With
+        # `staging`, a spelling whose newest change there is its delete is gone: a key changed to
+        # another case of itself is a delete of the one and an insert of the other. `live` leaves
+        # out the table's rows marked deleted, whose key another row may take.
+        text = self._respelled(final_cols, pk)
+        if not text:
+            return
+
+        def spelled(expr: str) -> str:
+            return f"CONVERT(varbinary(900), RTRIM({expr}))"
+
+        named = ""
+        if staging:
+            same = [f"{self._convert(f's.{_qi(c)}', final_cols[c])} = f.{_qi(c)}" for c in pk]
+            same += [f"{spelled(self._convert(f's.{_qi(c)}', final_cols[c]))} = {spelled(f'f.{_qi(c)}')}" for c in text]
+            newest = f"SELECT TOP 1 s._dr_operation FROM {staging} s WHERE {' AND '.join(same)} ORDER BY s._dr_seq DESC"
+            named = f" AND ISNULL(({newest}), '') <> 'DELETE'"
+        apart = " OR ".join(f"{spelled(f'f.{_qi(c)}')} <> {spelled(f'l.{_qi(c)}')}" for c in text)
+        if self._rows(
+            f"SELECT TOP 1 1 FROM {latest} l JOIN {final} f{seek} ON {self._match(pk)} WHERE ({apart}){live}{named}"
+        ):
+            raise PipelineConfigError(
+                f"The source has a row whose key ({', '.join(pk)}) differs only in case or accents from the key of a "
+                f"row already in the destination table, whose collation takes them for one key, so the table's row "
+                f"would be lost. Give the table's key a collation that tells them apart ({_KEY_COLLATION} tells case "
+                f"apart). If it is one row whose key the source spells another way now, change the key in the table "
+                f"to match"
+            )
 
     @staticmethod
     def _hinted(*hints: str) -> str:
@@ -2158,9 +2277,15 @@ class AzureSqlDestination(WarehouseDestination):
                 deleted = 0
                 if write_mode == WriteMode.REPLACE:
                     deleted = self._truncate_counted(final)
+                elif not removes_rows(write_mode, delete_strategy):
+                    # A write that removes rows has every row of the source: the table's other
+                    # spelling is of a row that is gone.
+                    self._refuse_a_key_of_another_row(final, final_cols, pk, latest, seek)
                 updated = 0
                 if write_mode == WriteMode.MERGE:
-                    sets = [f"{_qi(c)} = l.{_qi(c)}" for c in data_cols if c not in pk]
+                    # The key too where another spelling matches it, or the row keeps the old one.
+                    written_cols = [c for c in data_cols if c not in pk] + self._respelled(final_cols, pk)
+                    sets = [f"{_qi(c)} = l.{_qi(c)}" for c in written_cols]
                     sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
                     sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
                     if delete_strategy == DeleteStrategy.SOFT_DELETE:
@@ -2168,7 +2293,7 @@ class AzureSqlDestination(WarehouseDestination):
                         sets.append(f"{_qi(_CURATED_DELETED)} = NULL")
                     differs = self._differs(
                         final_cols,
-                        {c: f"l.{_qi(c)}" for c in data_cols if c not in pk},
+                        {c: f"l.{_qi(c)}" for c in written_cols},
                         revives=delete_strategy == DeleteStrategy.SOFT_DELETE,
                     )
                     if differs:
@@ -2179,11 +2304,12 @@ class AzureSqlDestination(WarehouseDestination):
                 cols = ", ".join(_qi(c) for c in data_cols)
                 # APPEND and REPLACE insert only keys the table lacks; MERGE updated the rest above.
                 extra_cols, extra_values = self._lineage_insert()
-                inserted = self._run(
-                    f"INSERT INTO {final}{locked} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
-                    f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts{extra_values} FROM {latest} l "
-                    f"WHERE NOT EXISTS (SELECT 1 FROM {final} f{seek} WHERE {self._match(pk)})"
-                )
+                with self._giving_identities(final, final_cols, data_cols):
+                    inserted = self._run(
+                        f"INSERT INTO {final}{locked} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
+                        f"SELECT {', '.join(f'l.{_qi(c)}' for c in data_cols)}, l._dr_ts{extra_values} FROM {latest} l "
+                        f"WHERE NOT EXISTS (SELECT 1 FROM {final} f{seek} WHERE {self._match(pk)})"
+                    )
                 if refill:
                     updated += self._refill(final, refill, data_cols, pk, latest)
                     self._clear_marks(schema, table, refill)
@@ -2280,6 +2406,11 @@ class AzureSqlDestination(WarehouseDestination):
                     f", CASE WHEN EXISTS (SELECT 1 {inner}) THEN 1 ELSE 0 END AS {flag}"
                 )
             self._latest(staging_table, final_cols, data_cols, pk, where, extra)
+            removes = delete_strategy in (DeleteStrategy.HARD_DELETE, DeleteStrategy.SOFT_DELETE)
+            if not (removes and (full_snapshot or truncated_at is not None)):
+                live_rows = f" AND f.{deleted_col} IS NULL" if soft else ""
+                self._refuse_a_key_of_another_row(final, final_cols, pk, "#dr_latest", seek, staging, live_rows)
+            written_cols = update_cols + self._respelled(final_cols, pk)
 
             if delete_strategy == DeleteStrategy.HARD_DELETE:
                 removed = self._run(
@@ -2302,7 +2433,7 @@ class AzureSqlDestination(WarehouseDestination):
                 return f"CASE WHEN l.{sent_flags[c]} = 1 THEN l.{_qi(f'_dr_value_{i}')} ELSE {current} END"
 
             live = "(l._dr_operation IS NULL OR l._dr_operation <> 'DELETE')"
-            sets = [f"{_qi(c)} = {value(c, f'f.{_qi(c)}')}" for c in update_cols]
+            sets = [f"{_qi(c)} = {value(c, f'f.{_qi(c)}')}" for c in written_cols]
             sets.append(f"{_qi(_CURATED_TS)} = l._dr_ts")
             sets += [f"{_qi(n)} = {v}" for n, v, rewritten in self._lineage() if rewritten]
             if soft:
@@ -2312,7 +2443,7 @@ class AzureSqlDestination(WarehouseDestination):
             # column not copied) writes nothing.
             differs = self._differs(
                 final_cols,
-                {c: value(c, f"f.{_qi(c)}") for c in update_cols},
+                {c: value(c, f"f.{_qi(c)}") for c in written_cols},
                 revives=soft,
             )
             updated = (
@@ -2325,11 +2456,12 @@ class AzureSqlDestination(WarehouseDestination):
             )
             cols = ", ".join(_qi(c) for c in data_cols)
             extra_cols, extra_values = self._lineage_insert()
-            inserted = self._run(
-                f"INSERT INTO {final}{locked} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
-                f"SELECT {', '.join(value(c, 'NULL') for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
-                f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f{seek} WHERE {self._match(pk)})"
-            )
+            with self._giving_identities(final, final_cols, data_cols):
+                inserted = self._run(
+                    f"INSERT INTO {final}{locked} ({cols}, {_qi(_CURATED_TS)}{extra_cols}) "
+                    f"SELECT {', '.join(value(c, 'NULL') for c in data_cols)}, l._dr_ts{extra_values} FROM #dr_latest l "
+                    f"WHERE {live} AND NOT EXISTS (SELECT 1 FROM {final} f{seek} WHERE {self._match(pk)})"
+                )
             if soft and truncated_at is not None:
                 # SOFT_DELETE's truncate: every live row no change after it touched. Marked after
                 # them, so a key they bring back is never counted as deleted.

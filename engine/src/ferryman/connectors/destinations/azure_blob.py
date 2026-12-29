@@ -82,7 +82,7 @@ class AzureBlobDestination(DeltaDestination):
         account, sas = parse_account(config), parse_sas(config)
         # Not pinned beyond this client: delta-rs makes its own connections to the account's
         # blob host, as it does for the source's reads.
-        endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443, destination=True)
+        endpoint = check_endpoint(f"{account}.blob.core.windows.net", 443, destination=True, https=True)
         self._account, self._sas = account, sas
         self._container = config.get("container") or None
         self._service = _BlobService(
